@@ -87,9 +87,13 @@ final class GPUSampler {
     private var baselines: [UInt64: UInt64] = [:]
     private var time: TimeInterval?
     private var usage: [Int32: (creator: String, percent: Double)] = [:]
-    private var state = GPUState.measuring
+    private(set) var state = GPUState.measuring
+    private var busy = 0.0
 
-    func reset() { baselines = [:]; time = nil; usage = [:]; state = .measuring }
+    // Share of the last interval the GPU spent on all clients together; nil until there are two readings.
+    var total: Double? { state == .ready ? min(100, busy) : nil }
+
+    func reset() { baselines = [:]; time = nil; usage = [:]; busy = 0; state = .measuring }
 
     func sample() {
         let now = ProcessInfo.processInfo.systemUptime
@@ -99,13 +103,16 @@ final class GPUSampler {
         if let time {
             let interval = now - time
             var next: [Int32: (creator: String, percent: Double)] = [:]
+            var sum = 0.0
             for (id, client) in clients {
                 // A new client or a counter that went backwards contributes nothing this time.
                 guard let old = baselines[id], client.total >= old else { continue }
                 let percent = Double(client.total - old) / (interval * 1e9) * 100
+                sum += percent
                 next[client.pid] = (client.creator, min(100, (next[client.pid]?.percent ?? 0) + percent))
             }
             usage = next
+            busy = sum
             state = .ready
         } else {
             state = .measuring
@@ -129,6 +136,7 @@ final class GPUSampler {
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &services) == KERN_SUCCESS else { return nil }
         defer { IOObjectRelease(services) }
         var result: [UInt64: (pid: Int32, creator: String, total: UInt64)] = [:]
+        var hasCounters = false
         while case let service = IOIteratorNext(services), service != 0 {
             defer { IOObjectRelease(service) }
             var children: io_iterator_t = 0
@@ -144,11 +152,13 @@ final class GPUSampler {
                 // Format: "pid 410, WindowServer".
                 let parts = creator.split(separator: ",", maxSplits: 1)
                 guard parts.count == 2, parts[0].hasPrefix("pid "), let pid = Int32(parts[0].dropFirst(4)) else { continue }
+                if apps.contains(where: { $0["accumulatedGPUTime"] != nil }) { hasCounters = true }
                 let total = apps.reduce(UInt64(0)) { $0 &+ (($1["accumulatedGPUTime"] as? NSNumber)?.uint64Value ?? 0) }
                 result[id] = (pid, parts[1].trimmingCharacters(in: .whitespaces), total)
             }
         }
-        return result.isEmpty ? nil : result
+        // Without a single time counter the sum would read 0% forever; report it as unavailable instead.
+        return hasCounters ? result : nil
     }
 }
 final class Collector {
@@ -180,7 +190,10 @@ final class Collector {
         let aggregate=ns_cpu_total()
         if let p=previousTotal { let busy=delta(aggregate.user,p.user)+delta(aggregate.system,p.system)+delta(aggregate.nice,p.nice);let total=busy+delta(aggregate.idle,p.idle);s.cpu=total>0 ? 100*busy/total:0 };previousTotal=aggregate
         let m = ns_memory(); s.total=m.total;s.apps=m.apps;s.wired=m.wired;s.compressed=m.compressed;s.free=m.free;s.swap=m.swap;s.pressure=Int(m.pressure);s.used=m.apps+m.wired+m.compressed
-        s.thermal = ProcessInfo.processInfo.thermalState.rawValue; s.gpu = gpu()
+        s.thermal = ProcessInfo.processInfo.thermalState.rawValue
+        // Total GPU load is the sum over processes. The driver's "Device Utilization %" is only the fallback
+        // for drivers without per-process counters: under a steady load it jumps and reads low.
+        gpuSampler.sample(); s.gpu = gpuSampler.state == .unavailable ? gpu() : gpuSampler.total
         var interfaces = Array(repeating: NSInterface(), count: 64)
         let interfaceCount = Int(ns_network(&interfaces, 64))
         var counters: [String: (UInt64, UInt64)] = [:]
@@ -393,24 +406,11 @@ final class Monitor: ObservableObject, @unchecked Sendable {
             DispatchQueue.main.async {
                 if let result { self.publish(result.sample, totals: result.totals) }
                 self.busy = false
-                if justExpanded { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.followUpGPU() } }
                 if self.expandPending {
                     self.expandPending = false
                     if self.expandedCount > 0 { self.refresh(justExpanded: true) }
                 }
             }
-        }
-    }
-
-    // The expansion took only a GPU baseline; this second reading gives the first value early.
-    private func followUpGPU() {
-        guard pauses.isEmpty, expandedCount > 0 else { return }
-        queue.async { [weak self] in
-            guard let self else { return }
-            self.collector.gpuSampler.sample()
-            self.collector.gpuSampler.apply(to: &self.latest)
-            let sample = self.latest
-            DispatchQueue.main.async { self.publish(sample, totals: false) }
         }
     }
 
@@ -433,8 +433,6 @@ final class Monitor: ObservableObject, @unchecked Sendable {
             cached = collector.processes(allowTopMemory: expanded)
             lastProcesses = now
         }
-        if justExpanded || !expanded { collector.gpuSampler.reset() }
-        if expanded { collector.gpuSampler.sample() }
         guard totals || listProcesses else { return nil }
         latest.processes = cached
         latest.processError = collector.processError

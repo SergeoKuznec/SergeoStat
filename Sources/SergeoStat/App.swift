@@ -9,11 +9,15 @@ final class FloatingPanel: NSPanel {
 }
 final class TrackingView: NSView {
     var entered:(()->Void)?;var exited:(()->Void)?;var clicked:(()->Void)?;var menuProvider:(()->NSMenu)?
-    override func updateTrackingAreas() { super.updateTrackingAreas();trackingAreas.forEach(removeTrackingArea);addTrackingArea(NSTrackingArea(rect:bounds,options:[.activeAlways,.mouseEnteredAndExited,.inVisibleRect],owner:self,userInfo:nil)) }
+    // Curved wings at the sides are decoration: hover and left clicks count only between them. The menu opens anywhere.
+    var sideInset:CGFloat=0 { didSet { if sideInset != oldValue { updateTrackingAreas() } } }
+    private var activeRect:NSRect { bounds.insetBy(dx:sideInset,dy:0) }
+    override func updateTrackingAreas() { super.updateTrackingAreas();trackingAreas.forEach(removeTrackingArea);addTrackingArea(NSTrackingArea(rect:activeRect,options:[.activeAlways,.mouseEnteredAndExited],owner:self,userInfo:nil)) }
+    override func setFrameSize(_ size:NSSize) { super.setFrameSize(size);updateTrackingAreas() }
     override func acceptsFirstMouse(for event:NSEvent?)->Bool { true }
     override func mouseEntered(with event:NSEvent) { entered?() }
     override func mouseExited(with event:NSEvent) { exited?() }
-    override func mouseDown(with event:NSEvent) { clicked?() }
+    override func mouseDown(with event:NSEvent) { if sideInset == 0 || activeRect.contains(convert(event.locationInWindow,from:nil)) { clicked?() } }
     override func rightMouseDown(with event:NSEvent) { if let menu=menuProvider?() { NSMenu.popUpContextMenu(menu,with:event,for:self) } }
 }
 // Let AppKit route compact clicks to its tracking container.
@@ -100,7 +104,17 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     func refresh() {
         // A queued refresh may arrive after the widget was closed.
         guard !subscriptions.isEmpty else { return }
-        let root = CompactView(sample: monitor.sample, notchWidth: notchWidth, height: headerHeight)
+        updateCompact()
+        updateShake()
+        if isExpanded {
+            updateExpanded()
+            if mouseIsInside { releaseHold() }
+            else if !pinned { leave() }
+        }
+    }
+
+    private func updateCompact() {
+        let root = CompactView(sample: monitor.sample, notchWidth: notchWidth, height: headerHeight, style: BarStyle.current, attached: isExpanded)
         let host: DisplayHostingView<CompactView>
         if let existing = compactHost {
             host = existing
@@ -116,16 +130,13 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
             host.frame = NSRect(origin: .zero, size: size)
         }
         // Ears differ in width, so anchor by the left one to keep the gap on the real notch.
-        let x = notchWidth > 0 ? headerCenter - notchWidth / 2 - root.earWidth : headerCenter - size.width / 2
+        let x = notchWidth > 0 ? headerCenter - notchWidth / 2 - root.earWidth - root.flare : headerCenter - size.width / 2
         compactRest = NSRect(x: x.rounded(), y: screen.frame.maxY - size.height, width: size.width, height: size.height)
         compactRoot = root
+        header.sideInset = root.flare
+        // Same size, different outline: the host has to take the new view even when no swell changes.
+        host.rootView = root
         placeCompact()
-        updateShake()
-        if isExpanded {
-            updateExpanded()
-            if mouseIsInside { releaseHold() }
-            else if !pinned { leave() }
-        }
     }
 
     private func place(_ panel: NSPanel, _ frame: NSRect) {
@@ -202,8 +213,16 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     // The cursor at the very top of a screen sits on the frame's excluded edge, hence the 1 pt margin.
     private var mouseIsInside: Bool {
         let point = NSEvent.mouseLocation
-        return compact.frame.insetBy(dx: -1, dy: -1).contains(point)
-            || (isExpanded && expanded.frame.insetBy(dx: -1, dy: -1).contains(point))
+        return compact.frame.insetBy(dx: (compactRoot?.flare ?? 0) - 1, dy: -1).contains(point)
+            || (isExpanded && expanded.frame.insetBy(dx: -1, dy: -1).contains(point) && !isBesideNeck(point))
+    }
+
+    // A panel wider than the bar has empty strips on both sides of the bar's lower edge.
+    private func isBesideNeck(_ point: NSPoint) -> Bool {
+        let flare = compactRoot?.flare ?? 0
+        let left = compactRest.minX + flare, right = compactRest.maxX - flare
+        return expanded.frame.width > right - left + 1 && point.y > expanded.frame.maxY - PanelShape.wideFillet
+            && (point.x < left - PanelShape.wideFillet || point.x > right + PanelShape.wideFillet)
     }
 
     private static let edgeMargin: CGFloat = 8
@@ -231,7 +250,9 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private func updateExpanded() {
         guard let content = expanded.contentView else { return }
         let wideFits = screen.frame.width >= ExpandedView.wideWidth + 2 * Self.edgeMargin
-        let root = ExpandedView(sample: monitor.sample, history: monitor.history, pinned: pinned,
+        let flare = compactRoot?.flare ?? 0
+        let neck = compactRest.width - 2 * flare
+        let root = ExpandedView(sample: monitor.sample, history: monitor.history, neck: neck, pinned: pinned,
                                 wide: wideFits && PanelLayout.current == .wide, wideFits: wideFits,
                                 togglePin: { [weak self] in self?.togglePin() },
                                 // Deferred: switching replaces the view whose button is still handling the click.
@@ -257,8 +278,17 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         let height = min(size.height, floor(screen.frame.height - headerHeight - 12))
         let scrollFrame = NSRect(x: 0, y: 0, width: size.width, height: height)
         if expandedScroll?.frame != scrollFrame { expandedScroll?.frame = scrollFrame }
-        let x = max(screen.frame.minX, min(headerCenter - size.width / 2, screen.frame.maxX - size.width))
-        place(expanded, NSRect(x: x.rounded(), y: screen.frame.maxY - headerHeight - height, width: size.width, height: height))
+        // On a short screen the content scrolls and its own rounded bottom is out of sight: round the visible window instead.
+        if let scroll = expandedScroll {
+            scroll.wantsLayer = true
+            scroll.verticalScrollElasticity = .none
+            scroll.layer?.cornerRadius = height < size.height ? 20 : 0
+            scroll.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+            scroll.layer?.masksToBounds = true
+        }
+        // Centred under the bar's body and flush with its lower edge, so the two read as one shape.
+        let x = max(screen.frame.minX, min(compactRest.midX - size.width / 2, screen.frame.maxX - size.width))
+        place(expanded, NSRect(x: x.rounded(), y: compactRest.minY - height, width: size.width, height: height))
     }
 
     func enter() {
@@ -305,17 +335,37 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         if value { endBurst() }
         if !value { releaseHold() }
         monitor.expandedCount += value ? 1 : -1
+        updateCompact()
         if value {
             updateExpanded()
-            expanded.alphaValue = 0
             expanded.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.16
-                expanded.animator().alphaValue = 1
-            }
+            unroll()
         } else {
             expanded.orderOut(nil)
         }
+    }
+
+    // The panel pours out of the bar: a mask hanging from its top edge grows to the full height.
+    private func unroll() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let view = expanded.contentView else { return }
+        view.wantsLayer = true
+        guard let layer = view.layer else { return }
+        let mask = CALayer()
+        mask.backgroundColor = NSColor.black.cgColor
+        mask.anchorPoint = CGPoint(x: 0.5, y: 1)
+        mask.bounds = view.bounds
+        mask.position = CGPoint(x: view.bounds.midX, y: view.bounds.maxY)
+        layer.mask = mask
+        let grow = CABasicAnimation(keyPath: "bounds.size.height")
+        grow.fromValue = 0
+        grow.toValue = view.bounds.height
+        grow.duration = 0.22
+        grow.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        CATransaction.begin()
+        // Dropped afterwards, so later size changes are never clipped.
+        CATransaction.setCompletionBlock { [weak layer, weak mask] in if layer?.mask === mask { layer?.mask = nil } }
+        mask.add(grow, forKey: "unroll")
+        CATransaction.commit()
     }
 
     func close() {
@@ -397,8 +447,13 @@ private extension NSScreen {
         let layoutItem=NSMenuItem(title:"Panel layout",action:nil,keyEquivalent:"");let layoutMenu=NSMenu()
         for layout in PanelLayout.allCases { let item=NSMenuItem(title:layout.title,action:#selector(selectLayout(_:)),keyEquivalent:"");item.target=self;item.representedObject=layout.rawValue;item.state=PanelLayout.current == layout ? .on:.off;layoutMenu.addItem(item) }
         layoutItem.submenu=layoutMenu;menu.addItem(layoutItem)
+        let styleItem=NSMenuItem(title:"Bar style",action:nil,keyEquivalent:"");let styleMenu=NSMenu()
+        for style in BarStyle.allCases { let item=NSMenuItem(title:style.title,action:#selector(selectStyle(_:)),keyEquivalent:"");item.target=self;item.representedObject=style.rawValue;item.state=BarStyle.current == style ? .on:.off;styleMenu.addItem(item) }
+        styleItem.submenu=styleMenu;menu.addItem(styleItem)
         let hide=NSMenuItem(title:"Hide for 1 hour",action:#selector(hideHour),keyEquivalent:"");hide.target=self;menu.addItem(hide);menu.addItem(.separator());let quit=NSMenuItem(title:"Quit",action:#selector(quit),keyEquivalent:"q");quit.target=self;menu.addItem(quit);return menu
     }
+    @objc func selectStyle(_ item:NSMenuItem) { if let style=(item.representedObject as? String).flatMap(BarStyle.init) { setStyle(style) } }
+    func setStyle(_ style:BarStyle) { BarStyle.current=style;widgets.forEach { $0.refresh() } }
     @objc func selectLayout(_ item:NSMenuItem) { if let layout=(item.representedObject as? String).flatMap(PanelLayout.init) { setLayout(layout) } }
     func setLayout(_ layout:PanelLayout) { PanelLayout.current=layout;widgets.forEach { $0.applyLayout() } }
     @objc func toggleLogin() { do { if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register();if SMAppService.mainApp.status == .requiresApproval { showError("Allow it in System Settings → General → Login Items.") } } } catch { showError(error.localizedDescription) } }

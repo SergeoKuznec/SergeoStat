@@ -7,12 +7,96 @@ struct NotchShape: Shape {
     var radius:CGFloat=12
     func path(in r:CGRect) -> Path { var p=Path();p.move(to:CGPoint(x:0,y:0));p.addLine(to:CGPoint(x:r.maxX,y:0));p.addLine(to:CGPoint(x:r.maxX,y:r.maxY-radius));p.addQuadCurve(to:CGPoint(x:r.maxX-radius,y:r.maxY),control:CGPoint(x:r.maxX,y:r.maxY));p.addLine(to:CGPoint(x:radius,y:r.maxY));p.addQuadCurve(to:CGPoint(x:0,y:r.maxY-radius),control:CGPoint(x:0,y:r.maxY));p.closeSubpath();return p }
 }
+// Top corners flow outwards into the screen edge; the bottom corners stay rounded.
+struct FlaredShape: Shape {
+    let flare: CGFloat
+    var radius: CGFloat = 14
+    // With the panel open the wings run straight down into its sides.
+    var attached = false
+    func path(in r: CGRect) -> Path {
+        let w = r.maxX, h = r.maxY, corner = min(radius, h / 2)
+        if attached {
+            var p = Path()
+            p.move(to: CGPoint(x: 0, y: 0))
+            p.addLine(to: CGPoint(x: w, y: 0))
+            p.addCurve(to: CGPoint(x: w - flare, y: h), control1: CGPoint(x: w - flare * 0.6, y: 0), control2: CGPoint(x: w - flare, y: h * 0.4))
+            p.addLine(to: CGPoint(x: flare, y: h))
+            p.addCurve(to: CGPoint(x: 0, y: 0), control1: CGPoint(x: flare, y: h * 0.4), control2: CGPoint(x: flare * 0.6, y: 0))
+            p.closeSubpath()
+            return p
+        }
+        // The wing meets the bottom corner at a slant; matching tangents keep the outline smooth.
+        let end = h - corner, lean = (h * 0.7 - corner) / 2
+        var p = Path()
+        p.move(to: CGPoint(x: 0, y: 0))
+        p.addLine(to: CGPoint(x: w, y: 0))
+        p.addCurve(to: CGPoint(x: w - flare, y: end), control1: CGPoint(x: w - flare * 0.5, y: 0), control2: CGPoint(x: w - flare + lean, y: h * 0.3))
+        p.addQuadCurve(to: CGPoint(x: w - flare - corner * 1.5, y: h), control: CGPoint(x: w - flare - corner * 0.5, y: h))
+        p.addLine(to: CGPoint(x: flare + corner * 1.5, y: h))
+        p.addQuadCurve(to: CGPoint(x: flare, y: end), control: CGPoint(x: flare + corner * 0.5, y: h))
+        p.addCurve(to: CGPoint(x: 0, y: 0), control1: CGPoint(x: flare - lean, y: h * 0.3), control2: CGPoint(x: flare * 0.5, y: 0))
+        p.closeSubpath()
+        return p
+    }
+}
+// The panel as a continuation of the bar: square where they meet; a wider panel grows out of the bar through two concave shoulders.
+struct PanelShape: Shape {
+    // Width of the bar's body above; nil or as wide as the panel means straight sides.
+    var neck: CGFloat?
+    var radius: CGFloat = 20
+    static let fillet: CGFloat = 16
+    // The wide panel keeps the step out of the bar short.
+    static let wideFillet: CGFloat = 8
+    var fillet = PanelShape.fillet
+    static func shoulder(width: CGFloat, neck: CGFloat?) -> CGFloat { neck.map { max(0, (width - $0) / 2) } ?? 0 }
+    func path(in r: CGRect) -> Path {
+        let w = r.maxX, h = r.maxY, side = Self.shoulder(width: w, neck: neck)
+        let f = min(fillet, side), top = min(Self.fillet, side - f)
+        var p = Path()
+        if side > 0.5 {
+            p.move(to: CGPoint(x: side, y: 0))
+            p.addLine(to: CGPoint(x: w - side, y: 0))
+            p.addQuadCurve(to: CGPoint(x: w - side + f, y: f), control: CGPoint(x: w - side, y: f))
+            p.addLine(to: CGPoint(x: w - top, y: f))
+            p.addQuadCurve(to: CGPoint(x: w, y: f + top), control: CGPoint(x: w, y: f))
+        } else {
+            p.move(to: CGPoint(x: 0, y: 0))
+            p.addLine(to: CGPoint(x: w, y: 0))
+        }
+        p.addLine(to: CGPoint(x: w, y: h - radius))
+        p.addQuadCurve(to: CGPoint(x: w - radius, y: h), control: CGPoint(x: w, y: h))
+        p.addLine(to: CGPoint(x: radius, y: h))
+        p.addQuadCurve(to: CGPoint(x: 0, y: h - radius), control: CGPoint(x: 0, y: h))
+        if side > 0.5 {
+            p.addLine(to: CGPoint(x: 0, y: f + top))
+            p.addQuadCurve(to: CGPoint(x: top, y: f), control: CGPoint(x: 0, y: f))
+            p.addLine(to: CGPoint(x: side - f, y: f))
+            p.addQuadCurve(to: CGPoint(x: side, y: 0), control: CGPoint(x: side, y: f))
+        }
+        p.closeSubpath()
+        return p
+    }
+}
+enum BarStyle: String, CaseIterable {
+    case standard, flared
+    private static let key = "barStyle"
+    static var current: BarStyle {
+        get { UserDefaults.standard.string(forKey: key).flatMap(BarStyle.init) ?? .standard }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
+    }
+    var title: String { self == .flared ? "Flared" : "Standard" }
+}
 struct CompactView: View {
     let sample: Sample
     var notchWidth: CGFloat = 0
     var height: CGFloat = 28
     // Extra room while the bar puffs up in a critical state: width per side, height at the bottom.
     var swell: CGSize = .zero
+    var style: BarStyle = .standard
+    var attached = false
+
+    // Width of each curved wing outside the body that holds the readings.
+    var flare: CGFloat { style == .flared ? (height * 1.6).rounded() : 0 }
 
     private static let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .medium)
     private static let earPadding: CGFloat = 9
@@ -23,7 +107,8 @@ struct CompactView: View {
     }
 
     private var offender: ProcessSample? {
-        guard sample.alert > 0 else { return nil }
+        // Not while the panel hangs from the bar: a changing name would resize both, and the lists name it anyway.
+        guard sample.alert > 0, !attached else { return nil }
         return sample.processes.max {
             sample.pressure >= 2 ? $0.memory < $1.memory : $0.cpu < $1.cpu
         }
@@ -78,9 +163,9 @@ struct CompactView: View {
         .fixedSize(horizontal: true, vertical: false)
         .font(.system(size: 11, weight: .medium, design: .monospaced))
         .foregroundStyle(statusColor(sample.alert))
-        .padding(.horizontal, (notchWidth > 0 ? 0 : 12) + swell.width)
+        .padding(.horizontal, (notchWidth > 0 ? 0 : 12) + flare + swell.width)
         .frame(height: height + swell.height)
-        .background(NotchShape().fill(.black))
+        .background { if style == .flared { FlaredShape(flare: flare, attached: attached).fill(.black) } else { NotchShape(radius: attached ? 0 : 12).fill(.black) } }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("CPU \(percent(sample.cpu)), GPU \(percent(sample.gpu)), RAM used \(ramUsage)")
     }
@@ -105,19 +190,25 @@ enum PanelLayout: String, CaseIterable {
 }
 struct ExpandedView: View {
     static let wideWidth: CGFloat = 1100
+    static let verticalWidth: CGFloat = 440
+    // Width of the bar body the panel hangs from.
+    var neck: CGFloat? = nil
+    private var width: CGFloat { wide ? Self.wideWidth : max(Self.verticalWidth, neck ?? 0) }
     let sample:Sample;let history:[HistoryPoint];let pinned:Bool;let wide:Bool;let wideFits:Bool;let togglePin:()->Void;let toggleLayout:()->Void
     private let topCPU:[ProcessSample];private let topMemory:[ProcessSample]
-    init(sample:Sample,history:[HistoryPoint],pinned:Bool=false,wide:Bool=false,wideFits:Bool=true,togglePin:@escaping ()->Void={},toggleLayout:@escaping ()->Void={}) {
-        self.sample=sample;self.history=history;self.pinned=pinned;self.wide=wide;self.wideFits=wideFits;self.togglePin=togglePin;self.toggleLayout=toggleLayout
+    init(sample:Sample,history:[HistoryPoint],neck:CGFloat?=nil,pinned:Bool=false,wide:Bool=false,wideFits:Bool=true,togglePin:@escaping ()->Void={},toggleLayout:@escaping ()->Void={}) {
+        self.sample=sample;self.history=history;self.neck=neck;self.pinned=pinned;self.wide=wide;self.wideFits=wideFits;self.togglePin=togglePin;self.toggleLayout=toggleLayout
         topCPU=Array(sample.processes.sorted { $0.cpu>$1.cpu }.prefix(5))
         topMemory=Array(sample.processes.sorted { $0.memory>$1.memory }.prefix(5))
     }
     var body:some View {
         VStack(alignment:.leading,spacing:13) {
-            header
-            if wide { wideContent } else { verticalContent }
-        }.padding(20).frame(width:wide ? Self.wideWidth:440).foregroundStyle(Color(white:0.91)).background(Color(white:0.055)).clipShape(RoundedRectangle(cornerRadius:20)).overlay { RoundedRectangle(cornerRadius:20).strokeBorder(.white.opacity(0.08),lineWidth:1).allowsHitTesting(false) }.environment(\.colorScheme,.dark)
+            // No title row in the wide layout: its charts start right under the bar.
+            if wide { wideContent } else { header;verticalContent }
+        }.padding(.horizontal,20).padding(.bottom,wide ? 14:20).padding(.top,topPadding).frame(width:width).foregroundStyle(Color(white:0.91)).background(.black).clipShape(PanelShape(neck:neck,fillet:fillet)).environment(\.colorScheme,.dark)
     }
+    private var fillet:CGFloat { wide ? PanelShape.wideFillet : PanelShape.fillet }
+    private var topPadding:CGFloat { PanelShape.shoulder(width:width,neck:neck) > 0.5 ? fillet + (wide ? 8:14) : (wide ? 10:12) }
     @ViewBuilder private var verticalContent:some View {
         HStack(spacing:16) { cpuChart;gpuChart;ramChart }
         historyCaption
@@ -147,7 +238,7 @@ struct ExpandedView: View {
                 columnSeparator
                 column { gpuChart;gpuList;separator;networkDisk;power }
             }.fixedSize(horizontal:false,vertical:true)
-            HStack { hint;Spacer();Text("History · 2 minutes").font(.system(size:9)).foregroundStyle(muted) }
+            HStack(spacing:12) { hint;Spacer();Text("History · 2 minutes").font(.system(size:9)).foregroundStyle(muted);controls }
         }
     }
     private func column<Content:View>(@ViewBuilder _ content:()->Content) -> some View { VStack(alignment:.leading,spacing:12,content:content).frame(maxWidth:.infinity,alignment:.topLeading) }
@@ -157,6 +248,11 @@ struct ExpandedView: View {
         HStack(spacing:12) {
             HStack(spacing:8) { Text("SergeoStat").font(.system(size:16,weight:.semibold));Text("SYSTEM").font(.system(size:9,weight:.medium)).tracking(1.3).foregroundStyle(muted) }
             Spacer()
+            controls
+        }
+    }
+    private var controls:some View {
+        HStack(spacing:12) {
             Button(action:toggleLayout) { Image(systemName:wide ? "rectangle.portrait":"rectangle.split.3x1").frame(width:20,height:16).contentShape(Rectangle()) }.buttonStyle(.plain).disabled(!wideFits).opacity(wideFits ? 1:0.35).help(!wideFits ? "The wide layout does not fit on this screen" : wide ? "Vertical layout":"Wide layout").accessibilityLabel(wide ? "Switch to vertical layout":"Switch to wide layout")
             Button(action:togglePin) { Image(systemName:pinned ? "pin.fill":"pin") }.buttonStyle(.plain).help(pinned ? "Unpin":"Pin").accessibilityLabel(pinned ? "Unpin panel":"Pin panel")
         }

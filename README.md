@@ -4,16 +4,21 @@ A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RA
 
 ![Compact bar around the notch](docs/notch.png)
 
+![Flared bar style](docs/flared.png)
+
 ![Expanded panel](docs/expanded.png)
+
+![Wide layout](docs/wide.png)
 
 *Screenshots use demo data.*
 
 ## Features
 
 - Compact bar on every display: `CPU %`, `GPU %`, `RAM used/total`. Without a notch it is a small pill at the top centre.
-- Hover to expand, click to pin. Two-minute CPU/GPU/RAM history, per-core load, memory breakdown, swap, memory pressure, thermal state, network, disk, load average, uptime, battery.
+- Hover to expand, click to pin. The panel unrolls out of the bar as one piece with it. Two-minute CPU/GPU/RAM history, per-core load, memory breakdown, swap, memory pressure, thermal state, network, disk, load average, uptime, battery.
 - Top 5 processes by RAM, CPU and GPU. Click a row to open Activity Monitor.
 - Vertical and wide panel layouts.
+- Two bar styles (right-click → *Bar style*): standard, or flared with curved wings flowing into the screen edge.
 - Warning colours under load. In a critical state (critical memory pressure, serious thermal state, or CPU above 85% on average) the bar wobbles and puffs up every few seconds. The wobble respects *Reduce motion*.
 - Native AppKit + SwiftUI, no third-party dependencies, no network connections, no `sudo`.
 
@@ -57,7 +62,7 @@ Developer flags of `build/SergeoStat.app/Contents/MacOS/SergeoStat`:
 - System CPU: 100% means all cores. Process CPU: 100% means one core.
 - RAM used = app memory + wired + compressed.
 - Per-process memory is `phys_footprint` where permitted, otherwise the value from `top` (marked `≈` when stale) or approximate RSS.
-- Per-process GPU relies on undocumented IOKit driver properties. Treat it as an estimate: the sum may not match total GPU utilisation.
+- GPU relies on undocumented IOKit driver properties, so treat it as an estimate. Total GPU load is the sum of the per-process GPU time over the last interval, capped at 100%. If the driver offers no per-process counters, the total falls back to `Device Utilization %`. Work done by processes that live shorter than a couple of seconds is mostly missed, and on a Mac with several GPUs their loads are added together.
 - Processes are read with `/bin/ps` and `/usr/bin/top`; `top` runs only while the panel is open.
 
 ## License
