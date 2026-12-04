@@ -427,7 +427,7 @@ final class Monitor: ObservableObject, @unchecked Sendable {
         let totals = !justExpanded
         if totals { latest = collector.collect() }
         let now = ProcessInfo.processInfo.systemUptime
-        let interval = (expanded || latest.alert > 0) ? 2.9 : 9.5
+        let interval = (expanded || (latest.alert > 0 && !Alerts.muted && OffenderName.isShown)) ? 2.9 : 9.5
         let listProcesses = justExpanded || now - lastProcesses >= interval
         if listProcesses {
             cached = collector.processes(allowTopMemory: expanded)

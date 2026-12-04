@@ -115,7 +115,8 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
 
     private func updateCompact() {
         let root = CompactView(sample: monitor.sample, notchWidth: notchWidth, height: headerHeight, style: BarStyle.current, attached: isExpanded,
-                               barColor: BarColor.current, textColor: TextColor.current, showOffender: OffenderName.isShown)
+                               barColor: BarColor.current, textColor: TextColor.current, showOffender: OffenderName.isShown,
+                               alerts: !Alerts.muted)
         let host: DisplayHostingView<CompactView>
         if let existing = compactHost {
             host = existing
@@ -158,7 +159,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     }
 
     private func updateShake() {
-        guard Self.demoShake || monitor.sample.alert >= 2 else { stopShake(); return }
+        guard Self.demoShake || (!Alerts.muted && monitor.sample.alert >= 2) else { stopShake(); return }
         guard shakeCycle == nil else { return }
         shakeCycle = repeatingTimer(Self.shakePause) { $0.startBurst() }
         startBurst()
@@ -254,7 +255,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         let flare = compactRoot?.flare ?? 0
         let neck = compactRest.width - 2 * flare
         let root = ExpandedView(sample: monitor.sample, history: monitor.history, neck: neck,
-                                barColor: BarColor.current, textColor: TextColor.current, pinned: pinned,
+                                barColor: BarColor.current, textColor: TextColor.current, alerts: !Alerts.muted, pinned: pinned,
                                 wide: wideFits && PanelLayout.current == .wide, wideFits: wideFits,
                                 togglePin: { [weak self] in self?.togglePin() },
                                 // Deferred: switching replaces the view whose button is still handling the click.
@@ -454,7 +455,9 @@ private extension NSScreen {
         styleItem.submenu=styleMenu;menu.addItem(styleItem)
         menu.addItem(colorMenu("Bar color",BarColor.allCases.map { ($0.title,$0.rawValue,$0.nsColor) },BarColor.current.rawValue,#selector(selectBarColor(_:))))
         menu.addItem(colorMenu("Text color",TextColor.allCases.map { ($0.title,$0.rawValue,$0.nsColor) },TextColor.current.rawValue,#selector(selectTextColor(_:))))
-        let offender=NSMenuItem(title:"Process name in bar on warnings",action:#selector(toggleOffender),keyEquivalent:"");offender.target=self;offender.state=OffenderName.isShown ? .on:.off;menu.addItem(offender)
+        let muted=NSMenuItem(title:"No alerts",action:#selector(toggleAlerts),keyEquivalent:"");muted.target=self;muted.state=Alerts.muted ? .on:.off;menu.addItem(muted)
+        // Greyed out while alerts are off: there is no warning to name a process in.
+        let offender=NSMenuItem(title:"Process name in bar on warnings",action:Alerts.muted ? nil:#selector(toggleOffender),keyEquivalent:"");offender.target=self;offender.state=OffenderName.isShown ? .on:.off;menu.addItem(offender)
         let hide=NSMenuItem(title:"Hide for 1 hour",action:#selector(hideHour),keyEquivalent:"");hide.target=self;menu.addItem(hide);menu.addItem(.separator());let quit=NSMenuItem(title:"Quit",action:#selector(quit),keyEquivalent:"q");quit.target=self;menu.addItem(quit);return menu
     }
     private func colorMenu(_ title:String,_ choices:[(title:String,value:String,color:NSColor)],_ selected:String,_ action:Selector) -> NSMenuItem {
@@ -464,6 +467,7 @@ private extension NSScreen {
     }
     @objc func selectBarColor(_ item:NSMenuItem) { if let color=(item.representedObject as? String).flatMap(BarColor.init) { BarColor.current=color;widgets.forEach { $0.refresh() } } }
     @objc func selectTextColor(_ item:NSMenuItem) { if let color=(item.representedObject as? String).flatMap(TextColor.init) { TextColor.current=color;widgets.forEach { $0.refresh() } } }
+    @objc func toggleAlerts() { Alerts.muted.toggle();widgets.forEach { $0.refresh() } }
     @objc func toggleOffender() { OffenderName.isShown.toggle();widgets.forEach { $0.refresh() } }
     @objc func selectStyle(_ item:NSMenuItem) { if let style=(item.representedObject as? String).flatMap(BarStyle.init) { setStyle(style) } }
     func setStyle(_ style:BarStyle) { BarStyle.current=style;widgets.forEach { $0.refresh() } }

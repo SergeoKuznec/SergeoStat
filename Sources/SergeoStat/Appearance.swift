@@ -58,6 +58,16 @@ enum OffenderName {
     }
 }
 
+// "No alerts", on by default: the bar stays a plain bar. Off, it changes colour, wobbles and may name a process.
+// A Mac with little memory can sit in a warning for hours, so the effects are opt-in.
+enum Alerts {
+    private static let key = "noAlerts"
+    static var muted: Bool {
+        get { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+}
+
 // Round colour sample for a menu item; the outline keeps black and white visible on any menu.
 func swatch(_ color: NSColor) -> NSImage {
     NSImage(size: NSSize(width: 13, height: 13), flipped: false) { rect in
