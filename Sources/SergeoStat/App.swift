@@ -67,7 +67,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private var compactHost: DisplayHostingView<CompactView>?
     private var compactGlass: GlassView?
     private var expandedGlass: GlassView?
-    private var scrollClip: CAShapeLayer?
+    private var outlineMask: CAShapeLayer?
 
     init(screen: NSScreen, monitor: Monitor) {
         self.screen = screen
@@ -109,7 +109,8 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         }
         return screen.frame.midX
     }
-    private var headerHeight: CGFloat { notchWidth > 0 ? screen.safeAreaInsets.top : max(24, screen.frame.maxY - screen.visibleFrame.maxY) }
+    // On a notched screen the menu bar can reach a point below the notch: the bar ends where the menu bar does.
+    private var headerHeight: CGFloat { max(notchWidth > 0 ? screen.safeAreaInsets.top : 24, screen.frame.maxY - screen.visibleFrame.maxY) }
 
     func refresh() {
         // A queued refresh may arrive after the widget was closed.
@@ -185,20 +186,19 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         view.cut(to: shape, size: size)
     }
 
-    // Scrolling glass content: its tint and shoulders move away from the blur, so cut the window to the blur's outline.
-    private func clip(_ view: NSView, to shape: PanelShape, size: NSSize, on: Bool) {
-        guard on else {
-            if let mask = scrollClip, view.layer?.mask === mask { view.layer?.mask = nil }
-            scrollClip = nil
-            return
-        }
+    // The window keeps the panel's outline while the content scrolls or slides inside it: nothing but the
+    // shoulders may enter the strip beside the bar.
+    private func clip(_ view: NSView, to shape: PanelShape, size: NSSize) {
         view.wantsLayer = true
-        let mask = scrollClip ?? CAShapeLayer()
+        let mask = outlineMask ?? CAShapeLayer()
         // The shape counts from the top; this view's layer counts from the bottom.
         var flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: size.height)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         mask.path = shape.path(in: CGRect(origin: .zero, size: size)).cgPath.copy(using: &flip)
         view.layer?.mask = mask
-        scrollClip = mask
+        CATransaction.commit()
+        outlineMask = mask
     }
 
     private func updateShake() {
@@ -266,8 +266,9 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private func isBesideNeck(_ point: NSPoint) -> Bool {
         let flare = compactRoot?.flare ?? 0
         let left = compactRest.minX + flare, right = compactRest.maxX - flare
-        return expanded.frame.width > right - left + 1 && point.y > expanded.frame.maxY - PanelShape.wideFillet
-            && (point.x < left - PanelShape.wideFillet || point.x > right + PanelShape.wideFillet)
+        let lift = expandedHost?.rootView.lift ?? 0
+        return expanded.frame.width > right - left + 1 && point.y > expanded.frame.maxY - lift
+            && (point.x < left - lift || point.x > right + lift)
     }
 
     private static let edgeMargin: CGFloat = 8
@@ -333,19 +334,12 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         let height = min(size.height, floor(screen.frame.height - headerHeight - 12))
         let scrollFrame = NSRect(x: 0, y: 0, width: size.width, height: height)
         if expandedScroll?.frame != scrollFrame { expandedScroll?.frame = scrollFrame }
-        // On a short screen the content scrolls and its own rounded bottom is out of sight: round the visible window instead.
-        if let scroll = expandedScroll {
-            scroll.wantsLayer = true
-            scroll.verticalScrollElasticity = .none
-            scroll.layer?.cornerRadius = height < size.height && root.barColor != .glass ? 20 : 0
-            scroll.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-            scroll.layer?.masksToBounds = true
-        }
+        if let scroll = expandedScroll { scroll.verticalScrollElasticity = .none }
         glaze(&expandedGlass, in: content, shape: root.outline, size: scrollFrame.size, on: root.barColor == .glass)
-        clip(content, to: root.outline, size: scrollFrame.size, on: root.barColor == .glass && height < size.height)
-        // Centred under the bar's body and flush with its lower edge, so the two read as one shape.
+        clip(content, to: root.outline, size: scrollFrame.size)
+        // Centred under the bar's body, its top edge level with the bar's lower one, so the two read as one shape.
         let x = max(screen.frame.minX, min(compactRest.midX - size.width / 2, screen.frame.maxX - size.width))
-        place(expanded, NSRect(x: x.rounded(), y: compactRest.minY - height, width: size.width, height: height))
+        place(expanded, NSRect(x: x.rounded(), y: compactRest.minY - height + root.lift, width: size.width, height: height))
     }
 
     func enter() {
@@ -434,6 +428,8 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         if value {
             discardPanelContent()
             updateExpanded()
+            // Glass starts invisible, so no frame of it shows before the fade.
+            expanded.alphaValue = BarColor.current == .glass && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 1
             expanded.orderFrontRegardless()
             unroll()
         } else {
@@ -441,28 +437,28 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         }
     }
 
-    // The panel pours out of the bar: a mask hanging from its top edge grows to the full height.
+    private static let unrollDuration: TimeInterval = 0.48
+    // A gentle start and a long soft landing.
+    private static let unrollCurve = CAMediaTimingFunction(controlPoints: 0.33, 0.6, 0.2, 1)
+
+    // The panel flows out from under the bar: its content slides down inside its own final outline.
     private func unroll() {
-        // The blur ignores a layer mask and would appear at full size ahead of the content.
-        guard BarColor.current != .glass, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let view = expanded.contentView else { return }
-        view.wantsLayer = true
-        guard let layer = view.layer else { return }
-        let mask = CALayer()
-        mask.backgroundColor = NSColor.black.cgColor
-        mask.anchorPoint = CGPoint(x: 0.5, y: 1)
-        mask.bounds = view.bounds
-        mask.position = CGPoint(x: view.bounds.midX, y: view.bounds.maxY)
-        layer.mask = mask
-        let grow = CABasicAnimation(keyPath: "bounds.size.height")
-        grow.fromValue = 0
-        grow.toValue = view.bounds.height
-        grow.duration = 0.22
-        grow.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        CATransaction.begin()
-        // Dropped afterwards, so later size changes are never clipped.
-        CATransaction.setCompletionBlock { [weak layer, weak mask] in if layer?.mask === mask { layer?.mask = nil } }
-        mask.add(grow, forKey: "unroll")
-        CATransaction.commit()
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let view = expanded.contentView else { return }
+        // The blur ignores layer masks and would stand there at full size, so glass fades in instead.
+        guard BarColor.current != .glass else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = Self.unrollDuration * 0.7
+                expanded.animator().alphaValue = 1
+            }
+            return
+        }
+        view.layoutSubtreeIfNeeded()
+        let slide = CABasicAnimation(keyPath: "sublayerTransform.translation.y")
+        slide.fromValue = view.bounds.height
+        slide.toValue = 0
+        slide.duration = Self.unrollDuration
+        slide.timingFunction = Self.unrollCurve
+        view.layer?.add(slide, forKey: "unroll")
     }
 
     func close() {

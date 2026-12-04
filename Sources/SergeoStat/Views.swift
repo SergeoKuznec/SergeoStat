@@ -40,7 +40,8 @@ struct FlaredShape: Shape {
         return p
     }
 }
-// The panel as a continuation of the bar: square where they meet; a wider panel grows out of the bar through two concave shoulders.
+// The panel as a continuation of the bar: square where they meet. A wider panel starts level with the bar's lower edge;
+// two concave shoulders reach up beside the bar, and the strip between them is left to the bar itself.
 struct PanelShape: Shape {
     // Width of the bar's body above; nil or as wide as the panel means straight sides.
     var neck: CGFloat?
@@ -50,12 +51,18 @@ struct PanelShape: Shape {
     static let wideFillet: CGFloat = 8
     var fillet = PanelShape.fillet
     static func shoulder(width: CGFloat, neck: CGFloat?) -> CGFloat { neck.map { max(0, (width - $0) / 2) } ?? 0 }
+    // Height of the shoulders: how far the panel's window reaches up alongside the bar. Whole points, so no seam shows.
+    static func lift(width: CGFloat, neck: CGFloat?, fillet: CGFloat) -> CGFloat {
+        let side = shoulder(width: width, neck: neck)
+        return side > 0.5 ? min(fillet, side).rounded(.down) : 0
+    }
     func path(in r: CGRect) -> Path {
         let w = r.maxX, h = r.maxY, side = Self.shoulder(width: w, neck: neck)
-        let f = min(fillet, side), top = min(Self.fillet, side - f)
+        let f = Self.lift(width: w, neck: neck, fillet: fillet), top = min(Self.fillet, side - f)
         var p = Path()
         if side > 0.5 {
-            p.move(to: CGPoint(x: side, y: 0))
+            p.move(to: CGPoint(x: side, y: f))
+            p.addLine(to: CGPoint(x: w - side, y: f))
             p.addLine(to: CGPoint(x: w - side, y: 0))
             p.addQuadCurve(to: CGPoint(x: w - side + f, y: f), control: CGPoint(x: w - side, y: f))
             p.addLine(to: CGPoint(x: w - top, y: f))
@@ -73,6 +80,7 @@ struct PanelShape: Shape {
             p.addQuadCurve(to: CGPoint(x: top, y: f), control: CGPoint(x: 0, y: f))
             p.addLine(to: CGPoint(x: side - f, y: f))
             p.addQuadCurve(to: CGPoint(x: side, y: 0), control: CGPoint(x: side, y: f))
+            p.addLine(to: CGPoint(x: side, y: f))
         }
         p.closeSubpath()
         return p
@@ -222,6 +230,7 @@ struct ExpandedView: View {
         }.padding(.horizontal,20).padding(.bottom,wide ? 14:20).padding(.top,topPadding).frame(width:width).foregroundStyle(textColor.color).background(barColor.color).clipShape(outline).environment(\.colorScheme,.dark)
     }
     var outline:PanelShape { PanelShape(neck:neck,fillet:fillet) }
+    var lift:CGFloat { PanelShape.lift(width:width,neck:neck,fillet:fillet) }
     private var fillet:CGFloat { wide ? PanelShape.wideFillet : PanelShape.fillet }
     private var topPadding:CGFloat { PanelShape.shoulder(width:width,neck:neck) > 0.5 ? fillet + (wide ? 8:14) : (wide ? 10:12) }
     @ViewBuilder private var verticalContent:some View {

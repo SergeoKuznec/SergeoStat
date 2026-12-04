@@ -15,11 +15,11 @@ A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RA
 ## Features
 
 - Compact bar on every display: `CPU %`, `GPU %`, `RAM used/total`. Without a notch it is a small pill at the top centre.
-- Hover to expand, click to pin. The panel unrolls out of the bar as one piece with it. Two-minute CPU/GPU/RAM history, per-core load, memory breakdown, swap, memory pressure, thermal state, network, disk, load average, uptime, battery.
+- Hover to expand, click to pin. The panel flows out from under the bar and sits level with the bar's lower edge, as one piece with it. Two-minute CPU/GPU/RAM history, per-core load, memory breakdown, swap, memory pressure, thermal state, network, disk, load average, uptime, battery.
 - Top 5 processes by RAM, CPU and GPU. Click a row to open Activity Monitor. Point at a row and click the cross to close that process, after a confirmation (the lists stand still while the cursor is on a row); if it is still running a few seconds later, you are offered to force it. The cross is not offered for processes of other users, `WindowServer`, `loginwindow`, `launchd`, `kernel_task` or SergeoStat itself.
 - Vertical and wide panel layouts.
 - Two bar styles (right-click → *Bar style*): standard, or flared with curved wings flowing into the screen edge.
-- Bar colour (right-click → *Bar color*): black by default, or graphite, navy, blue, green, burgundy, purple, or glass (a tinted blur of what is behind; the panel then opens without the unroll animation). It paints the whole bar, the flared wings and the panel. On a notched Mac the hardware notch itself stays black.
+- Bar colour (right-click → *Bar color*): black by default, or graphite, navy, blue, green, burgundy, purple, or glass (a tinted blur of what is behind; the panel then fades in instead of sliding). It paints the whole bar, the flared wings and the panel. On a notched Mac the hardware notch itself stays black.
 - Text colour (right-click → *Text color*): white by default, or light gray, green, mint, cyan, blue, lavender.
 - Quiet by default (right-click → *No alerts*, on): the bar keeps its colours and never moves. Warning colours, the wobble and the process name below work only with *No alerts* turned off.
 - Optional name of the heaviest process next to RAM during a warning (right-click → *Process name in bar on warnings*). `WindowServer` and `kernel_task` are never named, since they cannot be quit. Off by default, because it widens the bar over menu bar icons.
