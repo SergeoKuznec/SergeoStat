@@ -21,7 +21,7 @@ struct HistoryPoint: Codable { let date: Date; let cpu: Double; let gpu: Double?
 struct Sample: Codable {
     var date = Date(); var cpu = 0.0; var cores: [Double] = []; var gpu: Double?
     var total: UInt64 = 0; var apps: UInt64 = 0; var wired: UInt64 = 0; var compressed: UInt64 = 0; var free: UInt64 = 0; var swap: UInt64 = 0
-    var pressure = 0; var thermal = 0; var received = 0.0; var sent = 0.0; var diskFree: UInt64 = 0; var load: [Double] = []; var uptime = 0.0; var battery: Int?; var power: String?; var processes: [ProcessSample] = []; var processError:String?; var alert = 0
+    var pressure = 0; var thermal = 0; var received = 0.0; var sent = 0.0; var diskFree: UInt64 = 0; var load: [Double] = []; var uptime = 0.0; var battery: Int?; var power: String?; var processes: [ProcessSample] = []; var processesAt: Date?; var processError:String?; var alert = 0
     var used: UInt64 = 0
     var topGPU: [GPUProcessSample] = []; var gpuState = GPUState.measuring
     var thermalName: String { ["Normal", "Fair", "Serious", "Critical"][min(max(thermal, 0), 3)] }
@@ -366,6 +366,7 @@ final class Monitor: ObservableObject, @unchecked Sendable {
     private let collector = Collector()
     private var lastProcesses: TimeInterval = -100
     private var cached: [ProcessSample] = []
+    private var cachedAt: Date?
     private var latest = Sample()
 
     func start() {
@@ -388,8 +389,11 @@ final class Monitor: ObservableObject, @unchecked Sendable {
 
     private func startTimer() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
-        timer?.tolerance = 0.2
+        let next = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
+        next.tolerance = 0.2
+        // Common modes: the readings keep moving behind a dialog or an open menu.
+        RunLoop.main.add(next, forMode: .common)
+        timer = next
     }
 
     private func refresh(justExpanded: Bool = false) {
@@ -430,11 +434,14 @@ final class Monitor: ObservableObject, @unchecked Sendable {
         let interval = (expanded || (latest.alert > 0 && !Alerts.muted && OffenderName.isShown)) ? 2.9 : 9.5
         let listProcesses = justExpanded || now - lastProcesses >= interval
         if listProcesses {
+            // Taken before listing: anything born during it is treated as newer than the list.
+            cachedAt = Date()
             cached = collector.processes(allowTopMemory: expanded)
             lastProcesses = now
         }
         guard totals || listProcesses else { return nil }
         latest.processes = cached
+        latest.processesAt = cachedAt
         latest.processError = collector.processError
         collector.gpuSampler.apply(to: &latest)
         return (latest, totals)

@@ -205,6 +205,8 @@ struct ExpandedView: View {
     var barColor = BarColor.black
     var textColor = TextColor.white
     var alerts = true
+    var quit: ((QuitTarget) -> Void)? = nil
+    var hold: (UUID, Bool) -> Void = { _, _ in }
     private var width: CGFloat { wide ? Self.wideWidth : max(Self.verticalWidth, neck ?? 0) }
     let sample:Sample;let history:[HistoryPoint];let pinned:Bool;let wide:Bool;let wideFits:Bool;let togglePin:()->Void;let toggleLayout:()->Void
     private let topCPU:[ProcessSample];private let topMemory:[ProcessSample]
@@ -292,7 +294,7 @@ struct ExpandedView: View {
             else { ForEach(sample.topGPU) { p in processRow(p.name,p.pid,p.gpu<1 ? "<1%":percent(p.gpu)) } }
         }
     }
-    private var hint:some View { Text("Process CPU: 100% = one core · GPU: share of time per interval · click a row for Activity Monitor").font(.system(size:9)).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true) }
+    private var hint:some View { Text("Process CPU: 100% = one core · GPU: share of time per interval · click a row for Activity Monitor, × to close").font(.system(size:9)).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true) }
     private var networkDisk:some View { HStack { detail("Network ↓ / ↑","\(rate(sample.received)) / \(rate(sample.sent))");Spacer();detail("Disk · free",bytes(sample.diskFree)) } }
     private var loadUptime:some View { HStack { detail("Load average",sample.load.map { String(format:"%.2f",$0) }.joined(separator:" · "));Spacer();detail("Uptime",uptime(sample.uptime)) } }
     private var power:some View { HStack { if let battery=sample.battery { detail(sample.power ?? "Power","\(battery)%") } else { Text("Power: no battery").font(.system(size:10)).foregroundStyle(muted) };Spacer();Text(sample.date,style:.time).font(.system(size:10,design:.monospaced)).foregroundStyle(muted) } }
@@ -311,25 +313,9 @@ struct ExpandedView: View {
             VStack(alignment:.leading,spacing:0,content:rows).frame(minHeight:5*Self.rowHeight,alignment:.top)
         }
     }
-    private static let rowHeight:CGFloat=22
+    private static let rowHeight=ProcessRow.height
     private func placeholder(_ text:String) -> some View { Text(text).font(.system(size:11)).foregroundStyle(muted).frame(height:Self.rowHeight) }
-    private func processRow(_ name:String,_ pid:Int32,_ value:String) -> some View {
-        Button {
-            NSWorkspace.shared.open(URL(fileURLWithPath:"/System/Applications/Utilities/Activity Monitor.app"))
-        } label: {
-            HStack(spacing:8) {
-                Text(name).lineLimit(1)
-                Text("\(pid)").font(.system(size:9,design:.monospaced)).foregroundStyle(muted).fixedSize()
-                Spacer(minLength:0)
-                Text(value).monospacedDigit().frame(width:72,alignment:.trailing)
-            }
-            .font(.system(size:11))
-            .frame(height:Self.rowHeight)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Open Activity Monitor · PID \(pid)")
-    }
+    private func processRow(_ name:String,_ pid:Int32,_ value:String) -> some View { ProcessRow(name:name,pid:pid,value:value,seenAt:sample.processesAt ?? sample.date,hold:hold,quit:quit) }
     private func label(_ text:String) -> some View { Text(text).font(.system(size:9,weight:.semibold)).tracking(1).foregroundStyle(muted) }
     private func ramPart(_ size:UInt64,_ width:CGFloat,_ color:Color) -> some View { color.frame(width:sample.total>0 ? max(0,(width-3)*Double(size)/Double(sample.total)):0) }
     private func memoryDetail(_ name:String,_ value:UInt64) -> some View { VStack(alignment:.leading,spacing:3) { Text(name).font(.system(size:9)).foregroundStyle(muted);Text(bytes(value)).font(.system(size:11)).monospacedDigit() } }

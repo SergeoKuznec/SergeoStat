@@ -37,6 +37,13 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     var subscriptions: Set<AnyCancellable> = []
     var menuProvider: (() -> NSMenu)?
     var toggleLayout: (() -> Void)?
+    var quitProcess: ((QuitTarget) -> Void)?
+    // What the panel shows now, and the copy of its lists kept while the cursor rests on a row.
+    private var shown: Sample?
+    private var held: Sample?
+    private var unholdWork: DispatchWorkItem?
+    // Counted by row: the next row may report the cursor before the previous one reports losing it.
+    private var hoveredRows: Set<UUID> = []
     // Set after a layout switch leaves the cursor outside the new frame.
     private var holdWork: DispatchWorkItem?
     // Critical state: a short side-to-side wobble with a slight puff of the compact bar, repeated until the level drops.
@@ -269,6 +276,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     func applyLayout() {
         guard isExpanded else { return }
         releaseHold()
+        releaseLists()
         updateExpanded()
         guard !pinned, !mouseIsInside else { return }
         let work = DispatchWorkItem { [weak self] in
@@ -290,18 +298,26 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         let wideFits = screen.frame.width >= ExpandedView.wideWidth + 2 * Self.edgeMargin
         let flare = compactRoot?.flare ?? 0
         let neck = compactRest.width - 2 * flare
-        let root = ExpandedView(sample: monitor.sample, history: monitor.history, neck: neck,
+        var sample = monitor.sample
+        if let held { sample.processes = held.processes; sample.processesAt = held.processesAt; sample.topGPU = held.topGPU; sample.gpuState = held.gpuState }
+        shown = sample
+        let root = ExpandedView(sample: sample, history: monitor.history, neck: neck,
                                 barColor: BarColor.current, textColor: TextColor.current, alerts: !Alerts.muted, pinned: pinned,
                                 wide: wideFits && PanelLayout.current == .wide, wideFits: wideFits,
                                 togglePin: { [weak self] in self?.togglePin() },
                                 // Deferred: switching replaces the view whose button is still handling the click.
                                 toggleLayout: { [weak self] in DispatchQueue.main.async { self?.toggleLayout?() } })
+        var view = root
+        // Deferred: the dialog replaces the panel whose button is still handling the click.
+        // A timer, not the main queue: a dialog run from a main-queue block would stall every update behind it.
+        view.quit = { [weak self] target in Timer.scheduledTimer(withTimeInterval: 0, repeats: false) { _ in MainActor.assumeIsolated { self?.quitProcess?(target) } } }
+        view.hold = { [weak self] row, inside in self?.holdLists(row, inside) }
         let host: FirstMouseHostingView<ExpandedView>
         if let existing = expandedHost {
             host = existing
-            host.rootView = root
+            host.rootView = view
         } else {
-            host = FirstMouseHostingView(rootView: root)
+            host = FirstMouseHostingView(rootView: view)
             expandedHost = host
             let scroll = NSScrollView()
             scroll.drawsBackground = false
@@ -333,6 +349,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     }
 
     func enter() {
+        guard NSApp.modalWindow == nil else { return }
         endBurst()
         releaseHold()
         leaveWork?.cancel()
@@ -354,6 +371,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     }
 
     func togglePin() {
+        guard NSApp.modalWindow == nil else { return }
         releaseHold()
         hoverWork?.cancel()
         pinned.toggle()
@@ -363,6 +381,42 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         } else {
             setExpanded(false)
         }
+    }
+
+    // Rows must not trade places between aiming at a cross and clicking it.
+    private func holdLists(_ row: UUID, _ inside: Bool) {
+        if inside { hoveredRows.insert(row) } else { hoveredRows.remove(row) }
+        unholdWork?.cancel()
+        if !hoveredRows.isEmpty { if held == nil { held = shown }; return }
+        // A short wait, so moving from one row to the next does not re-sort in between.
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.held = nil
+            if self.isExpanded { self.updateExpanded() }
+        }
+        unholdWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    // Forgets every hovered row, also those that vanished without saying so.
+    private func releaseLists() {
+        unholdWork?.cancel()
+        hoveredRows = []
+        held = nil
+    }
+
+    // A panel opened again starts without leftover hover marks or a held list.
+    private func discardPanelContent() {
+        releaseLists()
+        expandedScroll?.removeFromSuperview()
+        expandedScroll = nil
+        expandedHost = nil
+    }
+
+    // Out of the way of a dialog; the pin is kept for afterwards.
+    func fold() {
+        hoverWork?.cancel()
+        setExpanded(false)
     }
 
     func restorePin() {
@@ -378,6 +432,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         monitor.expandedCount += value ? 1 : -1
         updateCompact()
         if value {
+            discardPanelContent()
             updateExpanded()
             expanded.orderFrontRegardless()
             unroll()
@@ -472,15 +527,74 @@ private extension NSScreen {
     }
 
     func rebuild() {
+        // A restored panel would open on top of the dialog.
+        guard !confirming else { return scheduleRebuild() }
         closeWidgets()
         guard restoreTimer == nil else { return }
         widgets = NSScreen.screens.map { screen in
             let widget = ScreenWidget(screen: screen, monitor: monitor)
             widget.menuProvider = { [weak self] in self?.menu() ?? NSMenu() }
             widget.toggleLayout = { [weak self] in self?.setLayout(PanelLayout.current == .wide ? .vertical : .wide) }
+            widget.quitProcess = { [weak self] in self?.confirmQuit($0) }
             if pinnedDisplays.contains(screen.displayID) { widget.restorePin() }
             return widget
         }
+    }
+
+    private var confirming = false
+    private var awaiting: Set<pid_t> = []
+    private static let quitPatience: TimeInterval = 5
+
+    func confirmQuit(_ target: QuitTarget) {
+        guard !confirming, !awaiting.contains(target.pid) else { return }
+        let details = "PID \(target.pid)\n\(target.path)\n\nUnsaved work in it may be lost."
+        guard ask("Close “\(target.label)”?", details, "Close") else { return }
+        guard target.close(force: false) else { return report(target) }
+        awaiting.insert(target.pid)
+        offerForceLater(target)
+    }
+
+    // Still there after a while: it ignored the request or is waiting at a save dialog.
+    private func offerForceLater(_ target: QuitTarget) {
+        Timer.scheduledTimer(withTimeInterval: Self.quitPatience, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.offerForce(target) }
+        }
+    }
+
+    func offerForce(_ target: QuitTarget) {
+        guard target.isRunning else { awaiting.remove(target.pid); return }
+        guard !confirming else { return offerForceLater(target) }
+        defer { awaiting.remove(target.pid) }
+        guard ask("“\(target.label)” is still running", "PID \(target.pid). It may be waiting for an answer in its own window. Forcing it to close loses unsaved work.", "Force Close") else { return }
+        if !target.close(force: true) { report(target) }
+    }
+
+    private func report(_ target: QuitTarget) {
+        _ = ask("Could not close “\(target.label)”", "macOS refused the request.", nil)
+    }
+
+    // The panels sit above ordinary windows, so they fold away while a dialog is up. true: the action was chosen.
+    private func ask(_ title: String, _ text: String, _ action: String?) -> Bool {
+        confirming = true
+        let pinned = widgets.filter(\.pinned)
+        widgets.forEach { $0.fold() }
+        defer {
+            confirming = false
+            pinned.filter { widget in widgets.contains { $0 === widget } }.forEach { $0.restorePin() }
+        }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        if let action {
+            alert.addButton(withTitle: action)
+            alert.addButton(withTitle: "Cancel")
+            // Closing takes a deliberate click: Return does nothing, Escape cancels.
+            alert.buttons[0].keyEquivalent = ""
+        } else {
+            alert.addButton(withTitle: "OK")
+        }
+        NSApp.activate()
+        return alert.runModal() == .alertFirstButtonReturn && action != nil
     }
 
     func menu()->NSMenu {
