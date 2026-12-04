@@ -25,7 +25,7 @@ func liveSample() -> Sample {
     try save("compact-normal",CompactView(sample:s));try save("notch-normal",CompactView(sample:s,notchWidth:190,height:32));try save("expanded",ExpandedView(sample:s,history:history));try save("expanded-wide",ExpandedView(sample:s,history:history,wide:true))
     try save("compact-flared",CompactView(sample:s,style:.flared));try save("notch-flared",CompactView(sample:s,notchWidth:190,height:32,style:.flared))
     s.alert=2;s.cpu=94;s.thermal=2;s.pressure=4
-    try save("compact-alert",CompactView(sample:s));try save("notch-alert",CompactView(sample:s,notchWidth:190,height:32));try save("expanded-alert",ExpandedView(sample:s,history:history,pinned:true))
+    try save("compact-alert",CompactView(sample:s,showOffender:true));try save("notch-alert",CompactView(sample:s,notchWidth:190,height:32,showOffender:true));try save("expanded-alert",ExpandedView(sample:s,history:history,pinned:true))
     s.gpu=nil;s.battery=nil;s.gpuState = .unavailable;s.topGPU=[];try save("expanded-unavailable",ExpandedView(sample:s,history:history.map { HistoryPoint(date:$0.date,cpu:$0.cpu,gpu:nil,ram:$0.ram) }))
     print("Saved 10 PNGs to \(dir.path)")
 }

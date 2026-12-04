@@ -114,7 +114,8 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     }
 
     private func updateCompact() {
-        let root = CompactView(sample: monitor.sample, notchWidth: notchWidth, height: headerHeight, style: BarStyle.current, attached: isExpanded)
+        let root = CompactView(sample: monitor.sample, notchWidth: notchWidth, height: headerHeight, style: BarStyle.current, attached: isExpanded,
+                               barColor: BarColor.current, textColor: TextColor.current, showOffender: OffenderName.isShown)
         let host: DisplayHostingView<CompactView>
         if let existing = compactHost {
             host = existing
@@ -252,7 +253,8 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         let wideFits = screen.frame.width >= ExpandedView.wideWidth + 2 * Self.edgeMargin
         let flare = compactRoot?.flare ?? 0
         let neck = compactRest.width - 2 * flare
-        let root = ExpandedView(sample: monitor.sample, history: monitor.history, neck: neck, pinned: pinned,
+        let root = ExpandedView(sample: monitor.sample, history: monitor.history, neck: neck,
+                                barColor: BarColor.current, textColor: TextColor.current, pinned: pinned,
                                 wide: wideFits && PanelLayout.current == .wide, wideFits: wideFits,
                                 togglePin: { [weak self] in self?.togglePin() },
                                 // Deferred: switching replaces the view whose button is still handling the click.
@@ -450,8 +452,19 @@ private extension NSScreen {
         let styleItem=NSMenuItem(title:"Bar style",action:nil,keyEquivalent:"");let styleMenu=NSMenu()
         for style in BarStyle.allCases { let item=NSMenuItem(title:style.title,action:#selector(selectStyle(_:)),keyEquivalent:"");item.target=self;item.representedObject=style.rawValue;item.state=BarStyle.current == style ? .on:.off;styleMenu.addItem(item) }
         styleItem.submenu=styleMenu;menu.addItem(styleItem)
+        menu.addItem(colorMenu("Bar color",BarColor.allCases.map { ($0.title,$0.rawValue,$0.nsColor) },BarColor.current.rawValue,#selector(selectBarColor(_:))))
+        menu.addItem(colorMenu("Text color",TextColor.allCases.map { ($0.title,$0.rawValue,$0.nsColor) },TextColor.current.rawValue,#selector(selectTextColor(_:))))
+        let offender=NSMenuItem(title:"Process name in bar on warnings",action:#selector(toggleOffender),keyEquivalent:"");offender.target=self;offender.state=OffenderName.isShown ? .on:.off;menu.addItem(offender)
         let hide=NSMenuItem(title:"Hide for 1 hour",action:#selector(hideHour),keyEquivalent:"");hide.target=self;menu.addItem(hide);menu.addItem(.separator());let quit=NSMenuItem(title:"Quit",action:#selector(quit),keyEquivalent:"q");quit.target=self;menu.addItem(quit);return menu
     }
+    private func colorMenu(_ title:String,_ choices:[(title:String,value:String,color:NSColor)],_ selected:String,_ action:Selector) -> NSMenuItem {
+        let parent=NSMenuItem(title:title,action:nil,keyEquivalent:"");let submenu=NSMenu()
+        for choice in choices { let item=NSMenuItem(title:choice.title,action:action,keyEquivalent:"");item.target=self;item.representedObject=choice.value;item.image=swatch(choice.color);item.state=choice.value == selected ? .on:.off;submenu.addItem(item) }
+        parent.submenu=submenu;return parent
+    }
+    @objc func selectBarColor(_ item:NSMenuItem) { if let color=(item.representedObject as? String).flatMap(BarColor.init) { BarColor.current=color;widgets.forEach { $0.refresh() } } }
+    @objc func selectTextColor(_ item:NSMenuItem) { if let color=(item.representedObject as? String).flatMap(TextColor.init) { TextColor.current=color;widgets.forEach { $0.refresh() } } }
+    @objc func toggleOffender() { OffenderName.isShown.toggle();widgets.forEach { $0.refresh() } }
     @objc func selectStyle(_ item:NSMenuItem) { if let style=(item.representedObject as? String).flatMap(BarStyle.init) { setStyle(style) } }
     func setStyle(_ style:BarStyle) { BarStyle.current=style;widgets.forEach { $0.refresh() } }
     @objc func selectLayout(_ item:NSMenuItem) { if let layout=(item.representedObject as? String).flatMap(PanelLayout.init) { setLayout(layout) } }

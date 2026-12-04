@@ -2,7 +2,8 @@ import SwiftUI
 import AppKit
 
 let muted=Color(white:0.66)
-func statusColor(_ level:Int) -> Color { level==2 ? Color(red:1,green:0.36,blue:0.32) : level==1 ? Color(red:1,green:0.72,blue:0.28) : Color(white:0.85) }
+// Warnings override the chosen text colour.
+func statusColor(_ level:Int, normal:Color) -> Color { level==2 ? Color(red:1,green:0.45,blue:0.40) : level==1 ? Color(red:1,green:0.72,blue:0.28) : normal }
 struct NotchShape: Shape {
     var radius:CGFloat=12
     func path(in r:CGRect) -> Path { var p=Path();p.move(to:CGPoint(x:0,y:0));p.addLine(to:CGPoint(x:r.maxX,y:0));p.addLine(to:CGPoint(x:r.maxX,y:r.maxY-radius));p.addQuadCurve(to:CGPoint(x:r.maxX-radius,y:r.maxY),control:CGPoint(x:r.maxX,y:r.maxY));p.addLine(to:CGPoint(x:radius,y:r.maxY));p.addQuadCurve(to:CGPoint(x:0,y:r.maxY-radius),control:CGPoint(x:0,y:r.maxY));p.closeSubpath();return p }
@@ -94,6 +95,9 @@ struct CompactView: View {
     var swell: CGSize = .zero
     var style: BarStyle = .standard
     var attached = false
+    var barColor = BarColor.black
+    var textColor = TextColor.white
+    var showOffender = false
 
     // Width of each curved wing outside the body that holds the readings.
     var flare: CGFloat { style == .flared ? (height * 1.6).rounded() : 0 }
@@ -108,7 +112,7 @@ struct CompactView: View {
 
     private var offender: ProcessSample? {
         // Not while the panel hangs from the bar: a changing name would resize both, and the lists name it anyway.
-        guard sample.alert > 0, !attached else { return nil }
+        guard showOffender, sample.alert > 0, !attached else { return nil }
         return sample.processes.max {
             sample.pressure >= 2 ? $0.memory < $1.memory : $0.cpu < $1.cpu
         }
@@ -162,10 +166,10 @@ struct CompactView: View {
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
         .font(.system(size: 11, weight: .medium, design: .monospaced))
-        .foregroundStyle(statusColor(sample.alert))
+        .foregroundStyle(statusColor(sample.alert, normal: textColor.color))
         .padding(.horizontal, (notchWidth > 0 ? 0 : 12) + flare + swell.width)
         .frame(height: height + swell.height)
-        .background { if style == .flared { FlaredShape(flare: flare, attached: attached).fill(.black) } else { NotchShape(radius: attached ? 0 : 12).fill(.black) } }
+        .background { if style == .flared { FlaredShape(flare: flare, attached: attached).fill(barColor.color) } else { NotchShape(radius: attached ? 0 : 12).fill(barColor.color) } }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("CPU \(percent(sample.cpu)), GPU \(percent(sample.gpu)), RAM used \(ramUsage)")
     }
@@ -193,11 +197,13 @@ struct ExpandedView: View {
     static let verticalWidth: CGFloat = 440
     // Width of the bar body the panel hangs from.
     var neck: CGFloat? = nil
+    var barColor = BarColor.black
+    var textColor = TextColor.white
     private var width: CGFloat { wide ? Self.wideWidth : max(Self.verticalWidth, neck ?? 0) }
     let sample:Sample;let history:[HistoryPoint];let pinned:Bool;let wide:Bool;let wideFits:Bool;let togglePin:()->Void;let toggleLayout:()->Void
     private let topCPU:[ProcessSample];private let topMemory:[ProcessSample]
-    init(sample:Sample,history:[HistoryPoint],neck:CGFloat?=nil,pinned:Bool=false,wide:Bool=false,wideFits:Bool=true,togglePin:@escaping ()->Void={},toggleLayout:@escaping ()->Void={}) {
-        self.sample=sample;self.history=history;self.neck=neck;self.pinned=pinned;self.wide=wide;self.wideFits=wideFits;self.togglePin=togglePin;self.toggleLayout=toggleLayout
+    init(sample:Sample,history:[HistoryPoint],neck:CGFloat?=nil,barColor:BarColor = .black,textColor:TextColor = .white,pinned:Bool=false,wide:Bool=false,wideFits:Bool=true,togglePin:@escaping ()->Void={},toggleLayout:@escaping ()->Void={}) {
+        self.sample=sample;self.history=history;self.neck=neck;self.barColor=barColor;self.textColor=textColor;self.pinned=pinned;self.wide=wide;self.wideFits=wideFits;self.togglePin=togglePin;self.toggleLayout=toggleLayout
         topCPU=Array(sample.processes.sorted { $0.cpu>$1.cpu }.prefix(5))
         topMemory=Array(sample.processes.sorted { $0.memory>$1.memory }.prefix(5))
     }
@@ -205,7 +211,7 @@ struct ExpandedView: View {
         VStack(alignment:.leading,spacing:13) {
             // No title row in the wide layout: its charts start right under the bar.
             if wide { wideContent } else { header;verticalContent }
-        }.padding(.horizontal,20).padding(.bottom,wide ? 14:20).padding(.top,topPadding).frame(width:width).foregroundStyle(Color(white:0.91)).background(.black).clipShape(PanelShape(neck:neck,fillet:fillet)).environment(\.colorScheme,.dark)
+        }.padding(.horizontal,20).padding(.bottom,wide ? 14:20).padding(.top,topPadding).frame(width:width).foregroundStyle(textColor.color).background(barColor.color).clipShape(PanelShape(neck:neck,fillet:fillet)).environment(\.colorScheme,.dark)
     }
     private var fillet:CGFloat { wide ? PanelShape.wideFillet : PanelShape.fillet }
     private var topPadding:CGFloat { PanelShape.shoulder(width:width,neck:neck) > 0.5 ? fillet + (wide ? 8:14) : (wide ? 10:12) }
@@ -263,11 +269,11 @@ struct ExpandedView: View {
     private var historyCaption:some View { HStack { Text("History · 2 minutes");Spacer();Text("100% = all cores") }.font(.system(size:9)).foregroundStyle(muted) }
     private var cores:some View { VStack(alignment:.leading,spacing:6) { HStack { label("PER-CORE LOAD");Spacer();Text("\(sample.cores.count) cores").font(.system(size:10)).foregroundStyle(muted) };HStack(alignment:.bottom,spacing:3) { ForEach(Array(sample.cores.enumerated()),id:\.offset) { i,v in VStack(spacing:3) { GeometryReader { g in RoundedRectangle(cornerRadius:2).fill(.white.opacity(0.08));RoundedRectangle(cornerRadius:2).fill(Color(red:0.45,green:0.78,blue:1)).frame(height:max(2,g.size.height*v/100)).frame(maxHeight:.infinity,alignment:.bottom) }.frame(height:28);Text("\(i+1)").font(.system(size:7)).lineLimit(1).fixedSize().frame(maxWidth:.infinity).foregroundStyle(muted) }.accessibilityLabel("Core \(i+1): \(percent(v))") } } } }
     @ViewBuilder private var memory:some View {
-        HStack { label("RAM");Spacer();Text("\(bytes(sample.used)) / \(bytes(sample.total))").monospacedDigit().foregroundStyle(.white) }.font(.system(size:11))
+        HStack { label("RAM");Spacer();Text("\(bytes(sample.used)) / \(bytes(sample.total))").monospacedDigit().foregroundStyle(textColor.color) }.font(.system(size:11))
         GeometryReader { g in HStack(spacing:1) { ramPart(sample.apps,g.size.width,Color(red:0.45,green:0.78,blue:1));ramPart(sample.wired,g.size.width,Color(red:0.7,green:0.61,blue:1));ramPart(sample.compressed,g.size.width,Color(red:0.4,green:0.85,blue:0.68));ramPart(sample.free,g.size.width,.white.opacity(0.15)) } }.frame(height:5).clipShape(Capsule())
         HStack { memoryDetail("Apps",sample.apps);Spacer();memoryDetail("Wired",sample.wired);Spacer();memoryDetail("Compressed",sample.compressed);Spacer();memoryDetail("Free",sample.free) }
     }
-    private var memoryStats:some View { HStack { detail("Swap",bytes(sample.swap));Spacer();detail("Pressure",sample.pressureName);Spacer();detail("Thermal",sample.thermalName,statusColor(sample.alert)) } }
+    private var memoryStats:some View { HStack { detail("Swap",bytes(sample.swap));Spacer();detail("Pressure",sample.pressureName);Spacer();detail("Thermal",sample.thermalName,statusColor(sample.alert,normal:textColor.color)) } }
     @ViewBuilder private var processError:some View { if let error=sample.processError { Text(error).font(.system(size:10)).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true) } }
     private var ramList:some View { processList("TOP BY RAM","RAM") { ForEach(topMemory) { p in processRow(p.name,p.pid,(p.memoryApproximate ? "≈":"")+bytes(p.memory)) } } }
     private var cpuList:some View { processList("TOP BY CPU","CPU") { ForEach(topCPU) { p in processRow(p.name,p.pid,percent(p.cpu)) } } }
@@ -320,7 +326,7 @@ struct ExpandedView: View {
     private func label(_ text:String) -> some View { Text(text).font(.system(size:9,weight:.semibold)).tracking(1).foregroundStyle(muted) }
     private func ramPart(_ size:UInt64,_ width:CGFloat,_ color:Color) -> some View { color.frame(width:sample.total>0 ? max(0,(width-3)*Double(size)/Double(sample.total)):0) }
     private func memoryDetail(_ name:String,_ value:UInt64) -> some View { VStack(alignment:.leading,spacing:3) { Text(name).font(.system(size:9)).foregroundStyle(muted);Text(bytes(value)).font(.system(size:11)).monospacedDigit() } }
-    private func detail(_ name:String,_ value:String,_ color:Color = .white) -> some View { VStack(alignment:.leading,spacing:3) { Text(name).font(.system(size:9)).foregroundStyle(muted);Text(value).font(.system(size:11)).foregroundStyle(color).monospacedDigit() } }
+    private func detail(_ name:String,_ value:String,_ color:Color? = nil) -> some View { VStack(alignment:.leading,spacing:3) { Text(name).font(.system(size:9)).foregroundStyle(muted);Text(value).font(.system(size:11)).foregroundStyle(color ?? textColor.color).monospacedDigit() } }
 }
 func rate(_ v:Double) -> String { v >= 1_048_576 ? String(format:"%.1f MB/s",v/1_048_576):String(format:"%.0f KB/s",v/1024) }
 func uptime(_ v:Double) -> String { let h=Int(v)/3600;return h>=24 ? "\(h/24) d \(h%24) h":"\(h) h \(Int(v)/60%60) min" }
