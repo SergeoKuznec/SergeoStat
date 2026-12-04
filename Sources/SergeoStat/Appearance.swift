@@ -2,8 +2,9 @@ import SwiftUI
 import AppKit
 
 // Background of the bar and the panel. All dark, so the muted labels and charts stay readable on each.
+// Glass is a light tint over a blur of whatever is behind the window.
 enum BarColor: String, CaseIterable {
-    case black, graphite, navy, blue, green, burgundy, purple
+    case black, graphite, navy, blue, green, burgundy, purple, glass
     private static let key = "barColor"
     static var current: BarColor {
         get { UserDefaults.standard.string(forKey: key).flatMap(BarColor.init) ?? .black }
@@ -12,7 +13,7 @@ enum BarColor: String, CaseIterable {
     var title: String { rawValue.capitalized }
     private var rgb: (Double, Double, Double) {
         switch self {
-        case .black: (0, 0, 0)
+        case .black, .glass: (0, 0, 0)
         case .graphite: (0.17, 0.17, 0.18)
         case .navy: (0.05, 0.09, 0.20)
         case .blue: (0.04, 0.19, 0.37)
@@ -21,8 +22,9 @@ enum BarColor: String, CaseIterable {
         case .purple: (0.18, 0.09, 0.33)
         }
     }
-    var color: Color { Color(.sRGB, red: rgb.0, green: rgb.1, blue: rgb.2) }
-    var nsColor: NSColor { NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1) }
+    var color: Color { Color(.sRGB, red: rgb.0, green: rgb.1, blue: rgb.2, opacity: self == .glass ? 0.3 : 1) }
+    // Menu sample; glass shows as a see-through gray.
+    var nsColor: NSColor { self == .glass ? NSColor(white: 0.6, alpha: 0.45) : NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1) }
 }
 
 // Colour of the readings. Yellow, orange, red and pink are left out: warnings use that range.
@@ -77,5 +79,36 @@ func swatch(_ color: NSColor) -> NSImage {
         NSColor.secondaryLabelColor.setStroke()
         circle.stroke()
         return true
+    }
+}
+
+// Blur behind the window, cut to the outline of the view drawn over it. SwiftUI clipping does not reach this blur.
+final class GlassView: NSVisualEffectView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        material = .hudWindow
+        blendingMode = .behindWindow
+        // The panels never become key; without this the blur would stay in its flat inactive look.
+        state = .active
+        appearance = NSAppearance(named: .vibrantDark)
+    }
+    required init?(coder: NSCoder) { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private var outline: CGPath?
+
+    func cut<S: Shape>(to shape: S, size: NSSize) {
+        frame = NSRect(origin: .zero, size: size)
+        // Called on every sample and wobble frame: draw a new mask only when the outline changes.
+        let path = shape.path(in: CGRect(origin: .zero, size: size)).cgPath
+        guard path != outline else { return }
+        outline = path
+        maskImage = NSImage(size: size, flipped: true) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.addPath(path)
+            context.setFillColor(NSColor.black.cgColor)
+            context.fillPath()
+            return true
+        }
     }
 }

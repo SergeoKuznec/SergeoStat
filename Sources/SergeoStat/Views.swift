@@ -100,6 +100,8 @@ struct CompactView: View {
     var showOffender = false
     var alerts = true
 
+    var outline: AnyShape { style == .flared ? AnyShape(FlaredShape(flare: flare, attached: attached)) : AnyShape(NotchShape(radius: attached ? 0 : 12)) }
+
     // Width of each curved wing outside the body that holds the readings.
     var flare: CGFloat { style == .flared ? (height * 1.6).rounded() : 0 }
 
@@ -172,7 +174,7 @@ struct CompactView: View {
         .foregroundStyle(statusColor(alerts ? sample.alert : 0, normal: textColor.color))
         .padding(.horizontal, (notchWidth > 0 ? 0 : 12) + flare + swell.width)
         .frame(height: height + swell.height)
-        .background { if style == .flared { FlaredShape(flare: flare, attached: attached).fill(barColor.color) } else { NotchShape(radius: attached ? 0 : 12).fill(barColor.color) } }
+        .background { outline.fill(barColor.color) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("CPU \(percent(sample.cpu)), GPU \(percent(sample.gpu)), RAM used \(ramUsage)")
     }
@@ -215,8 +217,9 @@ struct ExpandedView: View {
         VStack(alignment:.leading,spacing:13) {
             // No title row in the wide layout: its charts start right under the bar.
             if wide { wideContent } else { header;verticalContent }
-        }.padding(.horizontal,20).padding(.bottom,wide ? 14:20).padding(.top,topPadding).frame(width:width).foregroundStyle(textColor.color).background(barColor.color).clipShape(PanelShape(neck:neck,fillet:fillet)).environment(\.colorScheme,.dark)
+        }.padding(.horizontal,20).padding(.bottom,wide ? 14:20).padding(.top,topPadding).frame(width:width).foregroundStyle(textColor.color).background(barColor.color).clipShape(outline).environment(\.colorScheme,.dark)
     }
+    var outline:PanelShape { PanelShape(neck:neck,fillet:fillet) }
     private var fillet:CGFloat { wide ? PanelShape.wideFillet : PanelShape.fillet }
     private var topPadding:CGFloat { PanelShape.shoulder(width:width,neck:neck) > 0.5 ? fillet + (wide ? 8:14) : (wide ? 10:12) }
     @ViewBuilder private var verticalContent:some View {

@@ -58,6 +58,9 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private var expandedHost: FirstMouseHostingView<ExpandedView>?
     private var expandedScroll: NSScrollView?
     private var compactHost: DisplayHostingView<CompactView>?
+    private var compactGlass: GlassView?
+    private var expandedGlass: GlassView?
+    private var scrollClip: CAShapeLayer?
 
     init(screen: NSScreen, monitor: Monitor) {
         self.screen = screen
@@ -154,8 +157,41 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
             host.rootView = view
         }
         if host.frame.size != size { host.frame = NSRect(origin: .zero, size: size) }
+        view.swell = swell
+        glaze(&compactGlass, in: header, shape: view.outline, size: size, on: view.barColor == .glass)
         place(compact, NSRect(x: compactRest.minX - swell.width + shakeOffset, y: compactRest.maxY - size.height,
                               width: size.width, height: size.height))
+    }
+
+    // Adds, reshapes or removes the blur under the SwiftUI content.
+    private func glaze<S: Shape>(_ glass: inout GlassView?, in parent: NSView, shape: S, size: NSSize, on: Bool) {
+        guard on else {
+            glass?.removeFromSuperview()
+            glass = nil
+            return
+        }
+        let view = glass ?? GlassView(frame: .zero)
+        if glass == nil {
+            parent.addSubview(view, positioned: .below, relativeTo: nil)
+            glass = view
+        }
+        view.cut(to: shape, size: size)
+    }
+
+    // Scrolling glass content: its tint and shoulders move away from the blur, so cut the window to the blur's outline.
+    private func clip(_ view: NSView, to shape: PanelShape, size: NSSize, on: Bool) {
+        guard on else {
+            if let mask = scrollClip, view.layer?.mask === mask { view.layer?.mask = nil }
+            scrollClip = nil
+            return
+        }
+        view.wantsLayer = true
+        let mask = scrollClip ?? CAShapeLayer()
+        // The shape counts from the top; this view's layer counts from the bottom.
+        var flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: size.height)
+        mask.path = shape.path(in: CGRect(origin: .zero, size: size)).cgPath.copy(using: &flip)
+        view.layer?.mask = mask
+        scrollClip = mask
     }
 
     private func updateShake() {
@@ -285,10 +321,12 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         if let scroll = expandedScroll {
             scroll.wantsLayer = true
             scroll.verticalScrollElasticity = .none
-            scroll.layer?.cornerRadius = height < size.height ? 20 : 0
+            scroll.layer?.cornerRadius = height < size.height && root.barColor != .glass ? 20 : 0
             scroll.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
             scroll.layer?.masksToBounds = true
         }
+        glaze(&expandedGlass, in: content, shape: root.outline, size: scrollFrame.size, on: root.barColor == .glass)
+        clip(content, to: root.outline, size: scrollFrame.size, on: root.barColor == .glass && height < size.height)
         // Centred under the bar's body and flush with its lower edge, so the two read as one shape.
         let x = max(screen.frame.minX, min(compactRest.midX - size.width / 2, screen.frame.maxX - size.width))
         place(expanded, NSRect(x: x.rounded(), y: compactRest.minY - height, width: size.width, height: height))
@@ -350,7 +388,8 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
 
     // The panel pours out of the bar: a mask hanging from its top edge grows to the full height.
     private func unroll() {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let view = expanded.contentView else { return }
+        // The blur ignores a layer mask and would appear at full size ahead of the content.
+        guard BarColor.current != .glass, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let view = expanded.contentView else { return }
         view.wantsLayer = true
         guard let layer = view.layer else { return }
         let mask = CALayer()

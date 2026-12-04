@@ -19,7 +19,7 @@ A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RA
 - Top 5 processes by RAM, CPU and GPU. Click a row to open Activity Monitor.
 - Vertical and wide panel layouts.
 - Two bar styles (right-click → *Bar style*): standard, or flared with curved wings flowing into the screen edge.
-- Bar colour (right-click → *Bar color*): black by default, or graphite, navy, blue, green, burgundy, purple. It paints the whole bar, the flared wings and the panel. On a notched Mac the hardware notch itself stays black.
+- Bar colour (right-click → *Bar color*): black by default, or graphite, navy, blue, green, burgundy, purple, or glass (a tinted blur of what is behind; the panel then opens without the unroll animation). It paints the whole bar, the flared wings and the panel. On a notched Mac the hardware notch itself stays black.
 - Text colour (right-click → *Text color*): white by default, or light gray, green, mint, cyan, blue, lavender.
 - Quiet by default (right-click → *No alerts*, on): the bar keeps its colours and never moves. Warning colours, the wobble and the process name below work only with *No alerts* turned off.
 - Optional name of the heaviest process next to RAM during a warning (right-click → *Process name in bar on warnings*). `WindowServer` and `kernel_task` are never named, since they cannot be quit. Off by default, because it widens the bar over menu bar icons.
