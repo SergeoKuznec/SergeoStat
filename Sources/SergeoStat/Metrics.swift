@@ -21,7 +21,7 @@ struct HistoryPoint: Codable { let date: Date; let cpu: Double; let gpu: Double?
 struct Sample: Codable {
     var date = Date(); var cpu = 0.0; var cores: [Double] = []; var gpu: Double?
     var total: UInt64 = 0; var apps: UInt64 = 0; var wired: UInt64 = 0; var compressed: UInt64 = 0; var free: UInt64 = 0; var swap: UInt64 = 0
-    var pressure = 0; var thermal = 0; var received = 0.0; var sent = 0.0; var diskFree: UInt64 = 0; var load: [Double] = []; var uptime = 0.0; var battery: Int?; var power: String?; var processes: [ProcessSample] = []; var processesAt: Date?; var processError:String?; var alert = 0
+    var pressure = 0; var thermal = 0; var received = 0.0; var sent = 0.0; var diskFree: UInt64 = 0; var load: [Double] = []; var uptime = 0.0; var battery: Int?; var power: String?; var powerIn: Double?; var powerUse: Double?; var adapterWatts: Int?; var processes: [ProcessSample] = []; var processesAt: Date?; var processError:String?; var alert = 0
     var used: UInt64 = 0
     var topGPU: [GPUProcessSample] = []; var gpuState = GPUState.measuring
     var thermalName: String { ["Normal", "Fair", "Serious", "Critical"][min(max(thermal, 0), 3)] }
@@ -221,7 +221,25 @@ final class Collector {
                 s.power=(d[kIOPSPowerSourceStateKey] as? String)==kIOPSACPowerValue ? "AC power" : "Battery"
             } }
         }
+        readWatts(into: &s)
         s.alert = updateAlert(s,now:now); return s
+    }
+    // Watts from the battery controller's telemetry (milliwatts there). Absent on Macs without a battery;
+    // the keys are undocumented, so anything missing or implausible is left out.
+    private func readWatts(into s: inout Sample) {
+        let battery = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard battery != 0 else { return }
+        defer { IOObjectRelease(battery) }
+        func property(_ name: String) -> Any? { IORegistryEntryCreateCFProperty(battery, name as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() }
+        func watts(_ milliwatts: Any?) -> Double? {
+            guard let value = (milliwatts as? NSNumber)?.doubleValue, value > 0, value < 1_000_000 else { return nil }
+            return value / 1000
+        }
+        let telemetry = property("PowerTelemetryData") as? [String: Any]
+        s.powerUse = watts(telemetry?["SystemLoad"])
+        guard property("ExternalConnected") as? Bool == true else { return }
+        s.powerIn = watts(telemetry?["SystemPowerIn"])
+        if let rating = ((property("AdapterDetails") as? [String: Any])?["Watts"] as? NSNumber)?.intValue, rating > 0, rating < 1000 { s.adapterWatts = rating }
     }
     func updateAlert(_ s: Sample, now: TimeInterval) -> Int {
         // Keep one entry at or before the 15 s boundary: each later entry covers the time since its predecessor.

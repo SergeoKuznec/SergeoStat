@@ -306,7 +306,7 @@ struct ExpandedView: View {
     private var hint:some View { Text("Process CPU: 100% = one core · GPU: share of time per interval · click a row for Activity Monitor, × to close").font(.system(size:9)).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true) }
     private var networkDisk:some View { HStack { detail("Network ↓ / ↑","\(rate(sample.received)) / \(rate(sample.sent))");Spacer();detail("Disk · free",bytes(sample.diskFree)) } }
     private var loadUptime:some View { HStack { detail("Load average",sample.load.map { String(format:"%.2f",$0) }.joined(separator:" · "));Spacer();detail("Uptime",uptime(sample.uptime)) } }
-    private var power:some View { HStack { if let battery=sample.battery { detail(sample.power ?? "Power","\(battery)%") } else { Text("Power: no battery").font(.system(size:10)).foregroundStyle(muted) };Spacer();Text(sample.date,style:.time).font(.system(size:10,design:.monospaced)).foregroundStyle(muted) } }
+    private var power:some View { HStack { if let battery=sample.battery { detail(sample.power=="AC power" ? "Battery · AC power":"Battery","\(battery)%") } else { Text("Power: no battery").font(.system(size:10)).foregroundStyle(muted) };if let input=sample.powerIn { Spacer();detail("From charger",watts(input)+(sample.adapterWatts.map { " of \($0) W" } ?? "")) };if let use=sample.powerUse { Spacer();detail("Mac uses",watts(use)) };Spacer();Text(sample.date,style:.time).font(.system(size:10,design:.monospaced)).foregroundStyle(muted) } }
     private func chart(_ name:String,_ value:String,_ values:[Double?],_ color:Color) -> some View { VStack(alignment:.leading,spacing:5) { HStack { Text(name).font(.system(size:10,weight:.medium)).foregroundStyle(muted);Spacer();Text(value).font(.system(size:17,weight:.medium,design:.rounded)).monospacedDigit() };Sparkline(values:values,color:color) }.frame(maxWidth:.infinity) }
     // The rows keep the height of a full list, so the panel does not jump while a list fills up.
     private func processList<Rows:View>(_ title:String,_ column:String,@ViewBuilder rows:()->Rows) -> some View {
@@ -330,5 +330,6 @@ struct ExpandedView: View {
     private func memoryDetail(_ name:String,_ value:UInt64) -> some View { VStack(alignment:.leading,spacing:3) { Text(name).font(.system(size:9)).foregroundStyle(muted);Text(bytes(value)).font(.system(size:11)).monospacedDigit() } }
     private func detail(_ name:String,_ value:String,_ color:Color? = nil) -> some View { VStack(alignment:.leading,spacing:3) { Text(name).font(.system(size:9)).foregroundStyle(muted);Text(value).font(.system(size:11)).foregroundStyle(color ?? textColor.color).monospacedDigit() } }
 }
+func watts(_ v:Double) -> String { String(format:v<10 ? "%.1f W":"%.0f W",v) }
 func rate(_ v:Double) -> String { v >= 1_048_576 ? String(format:"%.1f MB/s",v/1_048_576):String(format:"%.0f KB/s",v/1024) }
 func uptime(_ v:Double) -> String { let h=Int(v)/3600;return h>=24 ? "\(h/24) d \(h%24) h":"\(h) h \(Int(v)/60%60) min" }

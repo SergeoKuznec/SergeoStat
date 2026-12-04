@@ -13,7 +13,7 @@ cat > build/SergeoStat.app/Contents/Info.plist <<'PLIST'
 <key>CFBundleExecutable</key><string>SergeoStat</string>
 <key>CFBundleIdentifier</key><string>io.github.sergeokuznec.sergeostat</string>
 <key>CFBundleName</key><string>SergeoStat</string>
-<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleVersion</key><string>8</string>
 <key>CFBundleShortVersionString</key><string>1.6</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
