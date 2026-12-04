@@ -15,7 +15,7 @@ A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RA
 ## Features
 
 - Compact bar on every display: `CPU %`, `GPU %`, `RAM used/total`. Without a notch it is a small pill at the top centre.
-- Hover to expand, click to pin. The panel flows out from under the bar and sits level with the bar's lower edge, as one piece with it. Two-minute CPU/GPU/RAM history, per-core load, memory breakdown, swap, memory pressure, thermal state, network, disk, load average, uptime, battery charge, and watts: what the charger delivers (with its rating) and what the Mac uses.
+- Hover to expand, click to pin. The panel flows out from under the bar and sits level with the bar's lower edge, as one piece with it. Two-minute CPU/GPU/RAM history, per-core load, memory breakdown, swap, memory pressure, thermal state, network, free and total disk space, load average, uptime, battery charge, and watts: what the charger delivers (with its rating) and what the Mac uses.
 - Top 5 processes by RAM, CPU and GPU. Click a row to open Activity Monitor. Point at a row and click the cross to close that process, after a confirmation (the lists stand still while the cursor is on a row); if it is still running a few seconds later, you are offered to force it. The cross is not offered for processes of other users, `WindowServer`, `loginwindow`, `launchd`, `kernel_task` or SergeoStat itself.
 - Vertical and wide panel layouts.
 - Two bar styles (right-click → *Bar style*): standard, or flared with curved wings flowing into the screen edge.

@@ -21,7 +21,7 @@ struct HistoryPoint: Codable { let date: Date; let cpu: Double; let gpu: Double?
 struct Sample: Codable {
     var date = Date(); var cpu = 0.0; var cores: [Double] = []; var gpu: Double?
     var total: UInt64 = 0; var apps: UInt64 = 0; var wired: UInt64 = 0; var compressed: UInt64 = 0; var free: UInt64 = 0; var swap: UInt64 = 0
-    var pressure = 0; var thermal = 0; var received = 0.0; var sent = 0.0; var diskFree: UInt64 = 0; var load: [Double] = []; var uptime = 0.0; var battery: Int?; var power: String?; var powerIn: Double?; var powerUse: Double?; var adapterWatts: Int?; var processes: [ProcessSample] = []; var processesAt: Date?; var processError:String?; var alert = 0
+    var pressure = 0; var thermal = 0; var received = 0.0; var sent = 0.0; var diskFree: UInt64 = 0; var diskTotal: UInt64 = 0; var load: [Double] = []; var uptime = 0.0; var battery: Int?; var power: String?; var powerIn: Double?; var powerUse: Double?; var adapterWatts: Int?; var processes: [ProcessSample] = []; var processesAt: Date?; var processError:String?; var alert = 0
     var used: UInt64 = 0
     var topGPU: [GPUProcessSample] = []; var gpuState = GPUState.measuring
     var thermalName: String { ["Normal", "Fair", "Serious", "Critical"][min(max(thermal, 0), 3)] }
@@ -212,7 +212,7 @@ final class Collector {
             s.sent = Double(sent) / (now - previous.time)
         }
         previousNetwork = (counters, now)
-        if let attrs = try? FileManager.default.attributesOfFileSystem(forPath: "/") { s.diskFree=(attrs[.systemFreeSize] as? NSNumber)?.uint64Value ?? 0 }
+        if let attrs = try? FileManager.default.attributesOfFileSystem(forPath: "/") { s.diskFree=(attrs[.systemFreeSize] as? NSNumber)?.uint64Value ?? 0;s.diskTotal=(attrs[.systemSize] as? NSNumber)?.uint64Value ?? 0 }
         var loads = [Double](repeating: 0,count: 3); if getloadavg(&loads,3)==3 { s.load=loads };s.uptime=timeSinceBoot()
         if let info=IOPSCopyPowerSourcesInfo()?.takeRetainedValue(), let sources=IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] {
             for source in sources { if let d=IOPSGetPowerSourceDescription(info,source)?.takeUnretainedValue() as? [String:Any], (d[kIOPSTypeKey] as? String)==kIOPSInternalBatteryType {
