@@ -1,5 +1,7 @@
 # SergeoStat
 
+<img src="docs/icon.png" width="128" alt="SergeoStat icon: two eyes looking down from under a notch">
+
 A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RAM are always visible; hover to see which process is eating them.
 
 ![Compact bar around the notch](docs/notch.png)
