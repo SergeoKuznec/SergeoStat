@@ -60,6 +60,15 @@ enum OffenderName {
     }
 }
 
+// Watts the Mac is using, next to RAM in the bar. Off by default: the panel already shows it.
+enum PowerReading {
+    private static let key = "showPower"
+    static var isShown: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+}
+
 // "No alerts", on by default: the bar stays a plain bar. Off, it changes colour, wobbles and may name a process.
 // A Mac with little memory can sit in a warning for hours, so the effects are opt-in.
 enum Alerts {

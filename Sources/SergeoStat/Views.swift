@@ -107,6 +107,7 @@ struct CompactView: View {
     var textColor = TextColor.white
     var showOffender = false
     var alerts = true
+    var showPower = false
 
     var outline: AnyShape { style == .flared ? AnyShape(FlaredShape(flare: flare, attached: attached)) : AnyShape(NotchShape(radius: attached ? 0 : 12)) }
 
@@ -138,13 +139,16 @@ struct CompactView: View {
     private var cpuWidth: CGFloat { max(Self.textWidth(cpuText), Self.textWidth("CPU 100%")) }
     private var gpuWidth: CGFloat { max(Self.textWidth(gpuText), Self.textWidth("GPU 100%")) }
     private var ramWidth: CGFloat { max(Self.textWidth(ramText), Self.textWidth("RAM \(usedOfTotal(sample.total, sample.total))")) }
+    // Absent when the option is off or the Mac reports no power figure.
+    private var powerText: String? { showPower ? sample.powerUse.map { watts($0) } : nil }
+    private var powerWidth: CGFloat { max(Self.textWidth(powerText ?? ""), Self.textWidth("100 W")) }
     private func offenderWidth(_ process: ProcessSample) -> CGFloat { min(Self.offenderLimit, Self.textWidth(process.name)) }
 
     // Both ears share one width so the bar stays centred on the notch, in line with the panel below.
     // The offender sits in the right ear, next to the shorter text, to keep that shared width small.
     var earWidth: CGFloat {
         let left = cpuWidth + 8 + gpuWidth
-        let right = ramWidth + (offender.map { 4 + offenderWidth($0) } ?? 0)
+        let right = ramWidth + (powerText == nil ? 0 : 8 + powerWidth) + (offender.map { 4 + offenderWidth($0) } ?? 0)
         return 2 * Self.earPadding + max(left, right)
     }
 
@@ -163,6 +167,7 @@ struct CompactView: View {
                 Color.clear.frame(width: notchWidth)
                 HStack(spacing: 4) {
                     Text(ramText).frame(width: ramWidth)
+                    if let powerText { Text(powerText).frame(width: powerWidth).padding(.leading, 4) }
                     if let offender { offenderText(offender) }
                 }
                 .frame(width: earWidth)
@@ -172,6 +177,10 @@ struct CompactView: View {
                 Text(gpuText).frame(width: gpuWidth)
                 Text("·").foregroundStyle(muted)
                 Text(ramText).frame(width: ramWidth)
+                if let powerText {
+                    Text("·").foregroundStyle(muted)
+                    Text(powerText).frame(width: powerWidth)
+                }
                 if let offender { offenderText(offender) }
             }
         }
@@ -184,7 +193,7 @@ struct CompactView: View {
         .frame(height: height + swell.height)
         .background { outline.fill(barColor.color) }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("CPU \(percent(sample.cpu)), GPU \(percent(sample.gpu)), RAM used \(ramUsage)")
+        .accessibilityLabel("CPU \(percent(sample.cpu)), GPU \(percent(sample.gpu)), RAM used \(ramUsage)\(powerText.map { ", power \($0)" } ?? "")")
     }
 }
 struct Sparkline: View {
@@ -330,6 +339,6 @@ struct ExpandedView: View {
     private func memoryDetail(_ name:String,_ value:UInt64) -> some View { VStack(alignment:.leading,spacing:3) { Text(name).font(.system(size:9)).foregroundStyle(muted);Text(bytes(value)).font(.system(size:11)).monospacedDigit() } }
     private func detail(_ name:String,_ value:String,_ color:Color? = nil) -> some View { VStack(alignment:.leading,spacing:3) { Text(name).font(.system(size:9)).foregroundStyle(muted);Text(value).font(.system(size:11)).foregroundStyle(color ?? textColor.color).monospacedDigit() } }
 }
-func watts(_ v:Double) -> String { String(format:v<10 ? "%.1f W":"%.0f W",v) }
+func watts(_ v:Double) -> String { String(format:v<9.95 ? "%.1f W":"%.0f W",v) }
 func rate(_ v:Double) -> String { v >= 1_048_576 ? String(format:"%.1f MB/s",v/1_048_576):String(format:"%.0f KB/s",v/1024) }
 func uptime(_ v:Double) -> String { let h=Int(v)/3600;return h>=24 ? "\(h/24) d \(h%24) h":"\(h) h \(Int(v)/60%60) min" }

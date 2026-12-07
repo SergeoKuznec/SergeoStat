@@ -23,6 +23,7 @@ A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RA
 - Two bar styles (right-click → *Bar style*): standard, or flared with curved wings flowing into the screen edge.
 - Bar colour (right-click → *Bar color*): black by default, or graphite, navy, blue, green, burgundy, purple, or glass (a tinted blur of what is behind; the panel then fades in instead of sliding). It paints the whole bar, the flared wings and the panel. On a notched Mac the hardware notch itself stays black.
 - Text colour (right-click → *Text color*): white by default, or light gray, green, mint, cyan, blue, lavender.
+- Optional watts the Mac is using, next to RAM in the bar (right-click → *Power use in bar (watts)*). Off by default; it widens the bar a little. Not shown on Macs that report no power figure, such as desktops without a battery.
 - Quiet by default (right-click → *No alerts*, on): the bar keeps its colours and never moves. Warning colours, the wobble and the process name below work only with *No alerts* turned off.
 - Optional name of the heaviest process next to RAM during a warning (right-click → *Process name in bar on warnings*). `WindowServer` and `kernel_task` are never named, since they cannot be quit. Off by default, because it widens the bar over menu bar icons.
 - Warning colours under load. In a critical state (critical memory pressure, serious thermal state, or CPU above 85% on average) the bar wobbles and puffs up every few seconds. The wobble respects *Reduce motion*.
