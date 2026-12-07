@@ -414,16 +414,30 @@ enum KimiUsage {
 // MARK: - Views
 
 // The logo inside a ring that fills as the 5 hour limit is used; a full circle means it is used up.
+// Over the last tenth the filled part reddens with every percent, to a deep wine red when nothing is left.
 struct UsageRing: View {
     let service: AIService
     let used: Double?
     var size: CGFloat = 28
+    @Environment(\.colorScheme) private var scheme
+
+    private var arc: Color {
+        guard let used, used > 90 else { return Color.primary.opacity(0.85) }
+        let step = min(1, (used - 90) / 10)
+        // From the colour of the text to red over the first half, from red to wine red over the second.
+        let ink: (Double, Double, Double) = scheme == .dark ? (0.9, 0.9, 0.9) : (0.2, 0.2, 0.2)
+        let red = (0.95, 0.23, 0.19), wine = (0.67, 0.04, 0.16)
+        let from = step < 0.5 ? ink : red, to = step < 0.5 ? red : wine
+        let part = step < 0.5 ? step * 2 : step * 2 - 1
+        return Color(.sRGB, red: from.0 + (to.0 - from.0) * part, green: from.1 + (to.1 - from.1) * part, blue: from.2 + (to.2 - from.2) * part)
+    }
+
     var body: some View {
         let line = max(1.5, size * 0.08)
         ZStack {
             Circle().stroke(Color.primary.opacity(0.15), lineWidth: line)
             Circle().trim(from: 0, to: CGFloat((used ?? 0) / 100))
-                .stroke(Color.primary.opacity(0.85), style: StrokeStyle(lineWidth: line, lineCap: .round))
+                .stroke(arc, style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             logo.frame(width: size * 0.54, height: size * 0.54).opacity(used == nil ? 0.35 : 0.85)
         }
