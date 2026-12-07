@@ -38,6 +38,15 @@ enum AIService: String, CaseIterable, Identifiable {
         case .kimi: return KimiUsage.tool != nil
         }
     }
+    // Shown when the tool is here but has nothing to say yet: most often because this Mac was never
+    // signed in to it, which SergeoStat cannot do on your behalf.
+    var signInHint: String {
+        switch self {
+        case .claude: return "No usage yet. If this Mac isn't signed in to Claude Code, run claude auth login."
+        case .codex: return "No usage yet. If this Mac isn't signed in to Codex, sign in and use it once."
+        case .kimi: return "No usage yet. If this Mac isn't signed in to Kimi Code, sign in and use it once."
+        }
+    }
     private var bundleIdentifier: String {
         switch self {
         case .claude: return "com.anthropic.claudefordesktop"
@@ -495,7 +504,7 @@ struct UsageCard: View {
                 }
                 .monospacedDigit().foregroundStyle(ink)
             }
-            .help("\(service.title), 5 hour limit" + (session.map { ": \(Int($0.used.rounded()))% used" } ?? ""))
+            .help(usage == nil ? "\(service.title): \(service.signInHint)" : "\(service.title), 5 hour limit" + (session.map { ": \(Int($0.used.rounded()))% used" } ?? ""))
             HStack(spacing: 6) {
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.primary.opacity(0.15))
