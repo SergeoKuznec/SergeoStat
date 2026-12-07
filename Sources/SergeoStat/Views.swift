@@ -274,7 +274,11 @@ struct CompactView: View {
             } else {
                 Text(cpuText).frame(width: cpuWidth)
                 Text("·").foregroundStyle(muted)
-                Text(gpuText).frame(width: gpuWidth)
+                // The temperature belongs to the chip's readings: next to GPU, as on a notched screen.
+                HStack(spacing: 2) {
+                    Text(gpuText).frame(width: gpuWidth)
+                    if let temperatureText { faint(temperatureText, temperatureWidth) }
+                }
                 Text("·").foregroundStyle(muted)
                 Text(ramText).frame(width: ramWidth)
                 if let powerText {
@@ -282,8 +286,7 @@ struct CompactView: View {
                     Text(powerText).frame(width: powerWidth)
                 }
                 // A thin line keeps the extras apart from the main readings.
-                if temperatureText != nil || tailWidth > 0 { Rectangle().fill(Color.primary.opacity(0.22)).frame(width: 1, height: 10) }
-                if let temperatureText { faint(temperatureText, temperatureWidth) }
+                if tailWidth > 0 { Rectangle().fill(Color.primary.opacity(0.22)).frame(width: 1, height: 10) }
                 tail
                 if let offender { offenderText(offender) }
             }
