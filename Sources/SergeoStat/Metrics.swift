@@ -31,7 +31,7 @@ struct Sample: Codable {
 }
 // Runs a short-lived tool without risking a pipe deadlock or a hang of the collector queue.
 func runCommand(_ path: String, _ arguments: [String], timeout: TimeInterval = 3, environment: [String: String]? = nil,
-                directory: URL? = nil, keep: Int? = nil, started: (pid_t) -> Void = { _ in }) -> (data: Data?, error: String?) {
+                directory: URL? = nil, keep: Int? = nil, anyStatus: Bool = false, started: (pid_t) -> Void = { _ in }) -> (data: Data?, error: String?) {
     let task = Process()
     task.executableURL = URL(fileURLWithPath: path)
     task.arguments = arguments
@@ -81,7 +81,7 @@ func runCommand(_ path: String, _ arguments: [String], timeout: TimeInterval = 3
         }
         return (nil, "\(path) did not respond within \(Int(timeout)) s")
     }
-    guard task.terminationStatus == 0 else { return (nil, "\(path) exited with code \(task.terminationStatus)") }
+    guard anyStatus || task.terminationStatus == 0 else { return (nil, "\(path) exited with code \(task.terminationStatus)") }
     return (keep.map { Data(data.suffix($0)) } ?? data, nil)
 }
 

@@ -20,6 +20,15 @@ struct Usage: Equatable {
     var monthly = false
 }
 
+// Why a service that is on this Mac gives no figures, in a word for its card and in full for the pointer.
+struct UsageProblem: Equatable {
+    let short: String
+    let detail: String
+    static let signedOut = UsageProblem(short: "not signed in", detail: "Claude Code on this Mac is not signed in (the desktop app signs in separately). In Terminal run: claude auth login")
+    static let noPlan = UsageProblem(short: "no plan limits", detail: "Claude Code is signed in without a Claude subscription, so there are no plan limits to show.")
+    static let silent = UsageProblem(short: "no figures", detail: "Claude Code gave no figures. Try updating it: claude update")
+}
+
 enum AIService: String, CaseIterable, Identifiable {
     case claude, codex, kimi
     var id: String { rawValue }
@@ -144,12 +153,31 @@ enum ClaudeUsage {
 
     // `/usage` is answered by the tool itself: no model is called. No hooks, servers or saved session.
     static func read() -> Usage? {
+        ask(["-p", "/usage", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""])
+            .flatMap { parse(String(decoding: $0, as: UTF8.self)) }
+    }
+
+    // Asked only when there are no figures. The answer also names the account: only the two facts below are looked at.
+    static func problem() -> UsageProblem {
+        // It ends with 1 when signed out, and is a short question: no long wait for it.
+        problem(in: ask(["auth", "status"], timeout: 10, anyStatus: true) ?? Data())
+    }
+
+    static func problem(in status: Data) -> UsageProblem {
+        let facts = try? JSONSerialization.jsonObject(with: status) as? [String: Any]
+        if facts?["loggedIn"] as? Bool == false { return .signedOut }
+        if let method = facts?["authMethod"] as? String, method != "claude.ai" { return .noPlan }
+        return .silent
+    }
+
+    // Figures are taken only from an answer that ended well.
+    private static func ask(_ arguments: [String], timeout: TimeInterval = 30, anyStatus: Bool = false) -> Data? {
         guard let tool else { return nil }
         // Gives up on time even if a child of the tool keeps the pipe open.
-        let answer = runCommand(tool, ["-p", "/usage", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""],
-                                timeout: 30, environment: toolEnvironment(tool), directory: FileManager.default.temporaryDirectory, started: running.mark)
+        let answer = runCommand(tool, arguments, timeout: timeout, environment: toolEnvironment(tool),
+                                directory: FileManager.default.temporaryDirectory, anyStatus: anyStatus, started: running.mark)
         running.mark(0)
-        return answer.data.flatMap { parse(String(decoding: $0, as: UTF8.self)) }
+        return answer.data
     }
 
     // "Current session: 29% used · resets Dec 7 at 5:59pm (Europe/Riga)"
@@ -396,11 +424,14 @@ enum KimiUsage {
 @MainActor final class AILimits: ObservableObject {
     static let shared = AILimits()
     @Published private(set) var usage: [AIService: Usage] = [:]
+    @Published private(set) var problem: [AIService: UsageProblem] = [:]
     var onChange: (() -> Void)?
     private var timer: Timer?
     private var lastClaude: Date?
     private var lastKimi: Date?
     private var reading = false
+    // Counts the times the extra was turned off, so that a reading begun before is not taken afterwards.
+    private var turn = 0
     private let queue = DispatchQueue(label: "io.github.sergeokuznec.sergeostat.ailimits", qos: .utility)
 
     // Called at launch and whenever the setting changes.
@@ -410,6 +441,8 @@ enum KimiUsage {
             timer = nil
             lastClaude = nil
             lastKimi = nil
+            turn += 1
+            problem = [:]
             if !usage.isEmpty { usage = [:]; onChange?() }
             return
         }
@@ -424,6 +457,7 @@ enum KimiUsage {
     func refresh() {
         guard Extra.aiLimits.isOn, !reading, CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return }
         reading = true
+        let begun = turn
         let askClaude = lastClaude.map { Date().timeIntervalSince($0) >= 290 } != false
         if askClaude { lastClaude = Date() }
         let askKimi = lastKimi.map { Date().timeIntervalSince($0) >= 590 } != false
@@ -431,16 +465,23 @@ enum KimiUsage {
         queue.async { [weak self] in
             let codex = CodexUsage.read()
             let claude = askClaude ? ClaudeUsage.read() : nil
+            let claudeProblem = askClaude && claude == nil && ClaudeUsage.tool != nil ? ClaudeUsage.problem() : nil
             let kimi = askKimi ? KimiUsage.read() : nil
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.take(claude: claude, askedClaude: askClaude, kimi: kimi, askedKimi: askKimi, codex: codex) }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if self.turn == begun { self.take(claude: claude, claudeProblem: claudeProblem, askedClaude: askClaude, kimi: kimi, askedKimi: askKimi, codex: codex) }
+                    // Turned off and on meanwhile: what was read is stale, so ask afresh.
+                    else { self.reading = false; self.lastClaude = nil; self.lastKimi = nil; self.refresh() }
+                }
             }
         }
     }
 
-    private func take(claude: Usage?, askedClaude: Bool, kimi: Usage?, askedKimi: Bool, codex: Usage?) {
+    private func take(claude: Usage?, claudeProblem: UsageProblem?, askedClaude: Bool, kimi: Usage?, askedKimi: Bool, codex: Usage?) {
         reading = false
         guard Extra.aiLimits.isOn else { return }
+        if askedClaude && problem[.claude] != claudeProblem { problem[.claude] = claudeProblem }
         var next = usage
         // A failed question leaves a dash, not figures that may be long out of date.
         if askedClaude { next[.claude] = claude }
@@ -506,6 +547,7 @@ struct UsageCard: View {
     let usage: Usage?
     let ink: Color
     var width: CGFloat = 106
+    var problem: UsageProblem? = nil
 
     private func clock(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
     private func day(_ date: Date?) -> String { date.map { $0.formatted(.dateTime.day().month(.abbreviated).hour().minute()) } ?? "" }
@@ -522,7 +564,7 @@ struct UsageCard: View {
                 }
                 .monospacedDigit().foregroundStyle(ink)
             }
-            .help(usage == nil ? "\(service.title): \(service.signInHint)" : "\(service.title), 5 hour limit" + (session.map { ": \(Int($0.used.rounded()))% used" } ?? ""))
+            .help(usage == nil ? problem?.detail ?? "\(service.title): \(service.signInHint)" : "\(service.title), 5 hour limit" + (session.map { ": \(Int($0.used.rounded()))% used" } ?? ""))
             HStack(spacing: 6) {
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.primary.opacity(0.15))
@@ -532,7 +574,9 @@ struct UsageCard: View {
                 Text(long.map { "\(Int($0.used.rounded()))%" } ?? "—").font(.system(size: 10)).monospacedDigit().foregroundStyle(ink)
             }
             .help("\(service.title), \(usage?.monthly == true ? "monthly" : "weekly") limit")
-            Text(day(long?.resets)).font(.system(size: 9)).foregroundStyle(muted).frame(height: 11)
+            // Without figures the last line says why, in sight rather than only under the pointer.
+            Text(usage == nil ? problem?.short ?? "" : day(long?.resets)).font(.system(size: 9)).foregroundStyle(muted).frame(height: 11)
+                .help(usage == nil ? problem?.detail ?? "" : "")
         }
         .frame(width: width)
     }
@@ -546,7 +590,7 @@ struct UsageRow: View {
     var body: some View {
         let crowded = services.count > 2
         HStack(alignment: .top, spacing: crowded ? 12 : 28) {
-            ForEach(services) { UsageCard(service: $0, usage: limits.usage[$0], ink: ink, width: crowded ? 100 : 106) }
+            ForEach(services) { UsageCard(service: $0, usage: limits.usage[$0], ink: ink, width: crowded ? 100 : 106, problem: limits.problem[$0]) }
             if services.isEmpty { Text("No Claude Code, Codex or Kimi Code on this Mac").font(.system(size: 10)).foregroundStyle(muted) }
         }
         .frame(maxWidth: .infinity)

@@ -11,6 +11,7 @@ final class TrackingView: NSView {
     var entered:(()->Void)?;var exited:(()->Void)?;var clicked:(()->Void)?;var menuProvider:(()->NSMenu)?
     // Clicks left of `corner` have a meaning of their own.
     var corner:CGFloat=0;var cornerClicked:(()->Void)?
+    var menuOpening:(()->Void)?
     // Curved wings at the sides are decoration: hover and left clicks count only between them. The menu opens anywhere.
     var sideInset:CGFloat=0 { didSet { if sideInset != oldValue { updateTrackingAreas() } } }
     private var activeRect:NSRect { bounds.insetBy(dx:sideInset,dy:0) }
@@ -20,7 +21,7 @@ final class TrackingView: NSView {
     override func mouseEntered(with event:NSEvent) { entered?() }
     override func mouseExited(with event:NSEvent) { exited?() }
     override func mouseDown(with event:NSEvent) { let point=convert(event.locationInWindow,from:nil);guard sideInset == 0 || activeRect.contains(point) else { return };if point.x < corner { cornerClicked?() } else { clicked?() } }
-    override func rightMouseDown(with event:NSEvent) { if let menu=menuProvider?() { NSMenu.popUpContextMenu(menu,with:event,for:self) } }
+    override func rightMouseDown(with event:NSEvent) { if let menu=menuProvider?() { menuOpening?();NSMenu.popUpContextMenu(menu,with:event,for:self) } }
 }
 // Let AppKit route compact clicks to its tracking container.
 private final class DisplayHostingView<Content:View>: NSHostingView<Content> { override func hitTest(_ point:NSPoint)->NSView? { nil } }
@@ -91,7 +92,9 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         header.entered = { [weak self] in self?.enter() }
         header.exited = { [weak self] in self?.leave() }
         header.clicked = { [weak self] in self?.togglePin() }
-        header.cornerClicked = { [weak self] in if let slot = FolderShortcuts.barSlot { self?.openFolder?(slot) } }
+        // Having chosen something else on the bar, the cursor resting there is no longer a wish for the panel.
+        header.cornerClicked = { [weak self] in self?.hoverWork?.cancel();if let slot = FolderShortcuts.barSlot { self?.openFolder?(slot) } }
+        header.menuOpening = { [weak self] in self?.hoverWork?.cancel() }
         header.menuProvider = { [weak self] in self?.menuProvider?() ?? NSMenu() }
         compact.contentView = header
         let body = TrackingView()
@@ -404,6 +407,9 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         }
     }
 
+    // Long enough that a cursor passing by on its way to a browser's tabs opens nothing; a click opens at once.
+    static let hoverDelay: TimeInterval = 2
+
     func enter() {
         guard NSApp.modalWindow == nil else { return }
         endBurst()
@@ -412,9 +418,12 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         releaseHold()
         leaveWork?.cancel()
         hoverWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.setExpanded(true) }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, NSApp.modalWindow == nil, self.mouseIsInside else { return }
+            self.setExpanded(true)
+        }
         hoverWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverDelay, execute: work)
     }
 
     func leave() {
