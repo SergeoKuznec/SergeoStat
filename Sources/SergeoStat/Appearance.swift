@@ -32,15 +32,28 @@ enum BarColor: String, CaseIterable {
         case .glassWhite: (1, 1, 1)
         }
     }
-    private var opacity: Double {
+    static let opacityRange = 0.1...1.0
+    var defaultOpacity: Double {
         switch self {
         case .glass: 0.6
-        case .glassEdge: 0.45
-        case .glassWhite: 0.55
+        case .glassEdge: 0.32
+        case .glassWhite: 0.42
         default: 1
         }
     }
-    var color: Color { Color(.sRGB, red: rgb.0, green: rgb.1, blue: rgb.2, opacity: opacity) }
+    // Each colour remembers its own setting of the slider.
+    private var opacityKey: String { "opacity.\(rawValue)" }
+    var opacity: Double {
+        let stored = UserDefaults.standard.object(forKey: opacityKey) as? Double ?? defaultOpacity
+        return min(Self.opacityRange.upperBound, max(Self.opacityRange.lowerBound, stored))
+    }
+    func setOpacity(_ value: Double) { UserDefaults.standard.set(value, forKey: opacityKey) }
+    func resetOpacity() { UserDefaults.standard.removeObject(forKey: opacityKey) }
+    func color(opacity: Double) -> Color { Color(.sRGB, red: rgb.0, green: rgb.1, blue: rgb.2, opacity: opacity) }
+    // A see-through background of any colour gets frosted glass behind it.
+    func blurs(opacity: Double) -> Bool { isGlass || opacity < 1 }
+    // How much of the system material stays: all of it for Glass as shipped, less as the slider goes down.
+    func density(opacity: Double) -> Double { self == .glass ? min(1, opacity / defaultOpacity) : 0 }
     // Menu sample; the glasses show see-through.
     var nsColor: NSColor {
         switch self {
@@ -52,6 +65,9 @@ enum BarColor: String, CaseIterable {
     }
     // White glass needs dark readings, whatever text colour is chosen.
     func ink(_ text: TextColor) -> Color { isLight ? Color(white: 0.08) : text.color }
+    // The see-through glasses let a busy background show: a halo keeps the readings legible on it.
+    func hasHalo(opacity: Double) -> Bool { hasRim || opacity < 0.6 }
+    var halo: Color { isLight ? .white.opacity(0.9) : .black.opacity(0.75) }
 }
 
 // A colour with a darker twin for white glass; the views set the colour scheme to match their background.
@@ -123,6 +139,39 @@ enum Alerts {
     }
 }
 
+// The slider under Bar color → Opacity, with its percentage.
+final class OpacitySlider: NSView {
+    private let slider: NSSlider
+    private let percentLabel = NSTextField(labelWithString: "")
+    private let changed: (Double) -> Void
+
+    init(value: Double, changed: @escaping (Double) -> Void) {
+        let range = BarColor.opacityRange
+        slider = NSSlider(value: value, minValue: range.lowerBound, maxValue: range.upperBound, target: nil, action: nil)
+        self.changed = changed
+        super.init(frame: NSRect(x: 0, y: 0, width: 220, height: 28))
+        slider.frame = NSRect(x: 14, y: 4, width: 150, height: 20)
+        slider.isContinuous = true
+        slider.target = self
+        slider.action = #selector(moved)
+        slider.setAccessibilityLabel("Bar opacity")
+        percentLabel.frame = NSRect(x: 168, y: 6, width: 42, height: 16)
+        percentLabel.alignment = .right
+        percentLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        addSubview(slider)
+        addSubview(percentLabel)
+        show(value)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    private func show(_ value: Double) { percentLabel.stringValue = "\(Int((value * 100).rounded()))%" }
+
+    @objc private func moved() {
+        show(slider.doubleValue)
+        changed(slider.doubleValue)
+    }
+}
+
 // Round colour sample for a menu item; the outline keeps black and white visible on any menu.
 func swatch(_ color: NSColor) -> NSImage {
     NSImage(size: NSSize(width: 13, height: 13), flipped: false) { rect in
@@ -153,8 +202,49 @@ final class GlassView: NSVisualEffectView {
 
     private var outline: CGPath?
 
+    // See-through frost: less blur and none of the material's own paint, so only our tint dims the background.
+    // The layers are AppKit internals; if their names change, the glass just stays as dense as the system draws it.
+    // 1 is the material as AppKit draws it, 0 the clearest frost.
+    var density = 1.0 { didSet { frost() } }
+    private var frosted = false
+    private var systemBlur: Double?
+    private static let clearBlur = 12.0
+
+    override func updateLayer() {
+        super.updateLayer()
+        frost()
+    }
+
+    private func frost() {
+        // A glass that was never thinned is left exactly as AppKit built it.
+        guard density < 1 || frosted else { return }
+        var layers = layer?.sublayers ?? []
+        while let next = layers.popLast() {
+            layers += next.sublayers ?? []
+            switch next.name {
+            case "fill", "tone":
+                next.isHidden = density == 0
+                next.opacity = Float(density)
+                frosted = true
+            case "backdrop":
+                // Writing a key path through a missing filter raises an exception: look for the filter first.
+                let blur = next.filters?.compactMap { $0 as? NSObject }.first { $0.value(forKey: "name") as? String == "gaussianBlur" }
+                guard let blur, let radius = blur.value(forKey: "inputRadius") as? Double else { break }
+                let system = systemBlur ?? radius
+                systemBlur = system
+                next.setValue(Self.clearBlur + (system - Self.clearBlur) * density, forKeyPath: "filters.gaussianBlur.inputRadius")
+                frosted = true
+            default: break
+            }
+        }
+        // Back at full density everything is restored.
+        if density >= 1 { frosted = false }
+    }
+
     func cut<S: Shape>(to shape: S, size: NSSize) {
         frame = NSRect(origin: .zero, size: size)
+        // AppKit may rebuild its layers at any time; this runs on every sample.
+        frost()
         // Called on every sample and wobble frame: draw a new mask only when the outline changes.
         let path = shape.path(in: CGRect(origin: .zero, size: size)).cgPath
         guard path != outline else { return }

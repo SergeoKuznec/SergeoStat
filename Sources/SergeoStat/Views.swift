@@ -149,6 +149,9 @@ struct CompactView: View {
     var style: BarStyle = .standard
     var attached = false
     var barColor = BarColor.black
+    // Nil: the colour's own default. A view property, so that moving the slider redraws.
+    var barOpacity: Double? = nil
+    private var opacity: Double { barOpacity ?? barColor.defaultOpacity }
     var textColor = TextColor.white
     var showOffender = false
     var alerts = true
@@ -239,10 +242,11 @@ struct CompactView: View {
         .fixedSize(horizontal: true, vertical: false)
         .font(.system(size: 11, weight: .medium, design: .monospaced))
         .foregroundStyle(statusColor(alerts ? sample.alert : 0, normal: barColor.ink(textColor)))
+        .shadow(color: barColor.hasHalo(opacity: opacity) ? barColor.halo : .clear, radius: barColor.hasHalo(opacity: opacity) ? 2 : 0)
         .padding(.horizontal, (notchWidth > 0 ? 0 : 12) + flare + swell.width)
         .frame(height: height + swell.height)
         .background {
-            outline.fill(barColor.color)
+            outline.fill(barColor.color(opacity: opacity))
             // The rim stops where the panel's shoulders take over.
             if barColor.hasRim { GlassFinish(outline: outline, rim: rim, topGlare: !attached, bottomGlare: !attached, rimInset: joinLift) }
         }
@@ -275,6 +279,8 @@ struct ExpandedView: View {
     // Width of the bar body the panel hangs from.
     var neck: CGFloat? = nil
     var barColor = BarColor.black
+    var barOpacity: Double? = nil
+    private var opacity: Double { barOpacity ?? barColor.defaultOpacity }
     var textColor = TextColor.white
     var alerts = true
     var quit: ((QuitTarget) -> Void)? = nil
@@ -295,7 +301,7 @@ struct ExpandedView: View {
         VStack(alignment:.leading,spacing:13) {
             // No title row in the wide layout: its charts start right under the bar.
             if wide { wideContent } else { header;verticalContent }
-        }.padding(.horizontal,20).padding(.bottom,wide ? 14:20).padding(.top,topPadding).frame(width:width).foregroundStyle(ink).background { barColor.color;if barColor.hasRim { GlassFinish(outline:AnyShape(outline),rim:AnyShape(PanelShape(neck:neck,fillet:fillet,rim:true)),topGlare:false) } }.clipShape(outline).environment(\.colorScheme,barColor.isLight ? .light:.dark)
+        }.shadow(color:barColor.hasHalo(opacity:opacity) ? barColor.halo:.clear,radius:barColor.hasHalo(opacity:opacity) ? 2:0).padding(.horizontal,20).padding(.bottom,wide ? 14:20).padding(.top,topPadding).frame(width:width).foregroundStyle(ink).background { barColor.color(opacity:opacity);if barColor.hasRim { GlassFinish(outline:AnyShape(outline),rim:AnyShape(PanelShape(neck:neck,fillet:fillet,rim:true)),topGlare:false) } }.clipShape(outline).environment(\.colorScheme,barColor.isLight ? .light:.dark)
     }
     private var ink:Color { barColor.ink(textColor) }
     var outline:PanelShape { PanelShape(neck:neck,fillet:fillet) }

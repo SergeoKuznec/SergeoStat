@@ -68,6 +68,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private var compactGlass: GlassView?
     private var expandedGlass: GlassView?
     private var outlineMask: CAShapeLayer?
+    private let shadow = PanelShadow()
 
     init(screen: NSScreen, monitor: Monitor) {
         self.screen = screen
@@ -110,7 +111,11 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         return screen.frame.midX
     }
     // On a notched screen the menu bar can reach a point below the notch: the bar ends where the menu bar does.
-    private var headerHeight: CGFloat { max(notchWidth > 0 ? screen.safeAreaInsets.top : 24, screen.frame.maxY - screen.visibleFrame.maxY) }
+    // Without a notch it ends a point higher, above the menu bar's edge line, so it does not seem to hang below it.
+    private var headerHeight: CGFloat {
+        let menuBar = screen.frame.maxY - screen.visibleFrame.maxY
+        return notchWidth > 0 ? max(screen.safeAreaInsets.top, menuBar) : max(24, menuBar - 1)
+    }
 
     func refresh() {
         // A queued refresh may arrive after the widget was closed.
@@ -124,12 +129,16 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         }
     }
 
-    private var barColor: BarColor { MainScreenBlack.isOn && CGDisplayIsBuiltin(screen.displayID) != 0 ? .black : .current }
+    // The main screen option keeps the built-in display solid black, to match its notch, whatever is chosen.
+    private var keptBlack: Bool { MainScreenBlack.isOn && CGDisplayIsBuiltin(screen.displayID) != 0 }
+    private var barColor: BarColor { keptBlack ? .black : .current }
+    private var barOpacity: Double { keptBlack ? 1 : barColor.opacity }
 
     private func updateCompact() {
-        let root = CompactView(sample: monitor.sample, notchWidth: notchWidth, height: headerHeight, style: BarStyle.current, attached: isExpanded,
+        var root = CompactView(sample: monitor.sample, notchWidth: notchWidth, height: headerHeight, style: BarStyle.current, attached: isExpanded,
                                barColor: barColor, textColor: TextColor.current, showOffender: OffenderName.isShown,
                                alerts: !Alerts.muted, showPower: PowerReading.isShown)
+        root.barOpacity = barOpacity
         let host: DisplayHostingView<CompactView>
         if let existing = compactHost {
             host = existing
@@ -172,13 +181,13 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         }
         if host.frame.size != size { host.frame = NSRect(origin: .zero, size: size) }
         view.swell = swell
-        glaze(&compactGlass, in: header, shape: view.outline, size: size, on: view.barColor.isGlass, light: view.barColor.isLight)
+        glaze(&compactGlass, in: header, shape: view.outline, size: size, on: view.barColor.blurs(opacity: barOpacity), light: view.barColor.isLight, density: view.barColor.density(opacity: barOpacity))
         place(compact, NSRect(x: compactRest.minX - swell.width + shakeOffset, y: compactRest.maxY - size.height,
                               width: size.width, height: size.height))
     }
 
     // Adds, reshapes or removes the blur under the SwiftUI content.
-    private func glaze<S: Shape>(_ glass: inout GlassView?, in parent: NSView, shape: S, size: NSSize, on: Bool, light: Bool) {
+    private func glaze<S: Shape>(_ glass: inout GlassView?, in parent: NSView, shape: S, size: NSSize, on: Bool, light: Bool, density: Double) {
         guard on else {
             glass?.removeFromSuperview()
             glass = nil
@@ -190,6 +199,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
             glass = view
         }
         view.isLight = light
+        view.density = density
         view.cut(to: shape, size: size)
     }
 
@@ -311,12 +321,13 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         var sample = monitor.sample
         if let held { sample.processes = held.processes; sample.processesAt = held.processesAt; sample.topGPU = held.topGPU; sample.gpuState = held.gpuState }
         shown = sample
-        let root = ExpandedView(sample: sample, history: monitor.history, neck: neck,
+        var root = ExpandedView(sample: sample, history: monitor.history, neck: neck,
                                 barColor: barColor, textColor: TextColor.current, alerts: !Alerts.muted, pinned: pinned,
                                 wide: wideFits && PanelLayout.current == .wide, wideFits: wideFits,
                                 togglePin: { [weak self] in self?.togglePin() },
                                 // Deferred: switching replaces the view whose button is still handling the click.
                                 toggleLayout: { [weak self] in DispatchQueue.main.async { self?.toggleLayout?() } })
+        root.barOpacity = barOpacity
         var view = root
         // Deferred: the dialog replaces the panel whose button is still handling the click.
         // A timer, not the main queue: a dialog run from a main-queue block would stall every update behind it.
@@ -344,11 +355,15 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         let scrollFrame = NSRect(x: 0, y: 0, width: size.width, height: height)
         if expandedScroll?.frame != scrollFrame { expandedScroll?.frame = scrollFrame }
         if let scroll = expandedScroll { scroll.verticalScrollElasticity = .none }
-        glaze(&expandedGlass, in: content, shape: root.outline, size: scrollFrame.size, on: root.barColor.isGlass, light: root.barColor.isLight)
+        glaze(&expandedGlass, in: content, shape: root.outline, size: scrollFrame.size, on: root.barColor.blurs(opacity: barOpacity), light: root.barColor.isLight, density: root.barColor.density(opacity: barOpacity))
         clip(content, to: root.outline, size: scrollFrame.size)
         // Centred under the bar's body, its top edge level with the bar's lower one, so the two read as one shape.
         let x = max(screen.frame.minX, min(compactRest.midX - size.width / 2, screen.frame.maxX - size.width))
         place(expanded, NSRect(x: x.rounded(), y: compactRest.minY - height + root.lift, width: size.width, height: height))
+        if let bar = compactRoot {
+            shadow.cast([(bar.outline.path(in: CGRect(origin: .zero, size: compactRest.size)).cgPath, compactRest),
+                         (root.outline.path(in: CGRect(origin: .zero, size: scrollFrame.size)).cgPath, expanded.frame)])
+        }
     }
 
     func enter() {
@@ -438,10 +453,12 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
             discardPanelContent()
             updateExpanded()
             // Glass starts invisible, so no frame of it shows before the fade.
-            expanded.alphaValue = barColor.isGlass && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 1
+            expanded.alphaValue = barColor.blurs(opacity: barOpacity) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 1
             expanded.orderFrontRegardless()
+            shadow.show(duration: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Self.unrollDuration)
             unroll()
         } else {
+            shadow.hide()
             expanded.orderOut(nil)
         }
     }
@@ -454,7 +471,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private func unroll() {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let view = expanded.contentView else { return }
         // The blur ignores layer masks and would stand there at full size, so glass fades in instead.
-        guard !barColor.isGlass else {
+        guard !barColor.blurs(opacity: barOpacity) else {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = Self.unrollDuration * 0.7
                 expanded.animator().alphaValue = 1
@@ -482,6 +499,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         subscriptions.removeAll()
         compact.orderOut(nil)
         expanded.orderOut(nil)
+        shadow.close()
         compact.close()
         expanded.close()
     }
@@ -611,7 +629,8 @@ private extension NSScreen {
         let styleItem=NSMenuItem(title:"Bar style",action:nil,keyEquivalent:"");let styleMenu=NSMenu()
         for style in BarStyle.allCases { let item=NSMenuItem(title:style.title,action:#selector(selectStyle(_:)),keyEquivalent:"");item.target=self;item.representedObject=style.rawValue;item.state=BarStyle.current == style ? .on:.off;styleMenu.addItem(item) }
         styleItem.submenu=styleMenu;menu.addItem(styleItem)
-        menu.addItem(colorMenu("Bar color",BarColor.allCases.map { ($0.title,$0.rawValue,$0.nsColor) },BarColor.current.rawValue,#selector(selectBarColor(_:))))
+        let barItem=colorMenu("Bar color",BarColor.allCases.map { ($0.title,$0.rawValue,$0.nsColor) },BarColor.current.rawValue,#selector(selectBarColor(_:)))
+        barItem.submenu?.addItem(.separator());barItem.submenu?.addItem(opacityMenu());menu.addItem(barItem)
         let mainBlack=NSMenuItem(title:"Main screen black design",action:#selector(toggleMainBlack),keyEquivalent:"");mainBlack.target=self;mainBlack.state=MainScreenBlack.isOn ? .on:.off;menu.addItem(mainBlack)
         let textItem=colorMenu("Text color",TextColor.allCases.map { ($0.title,$0.rawValue,$0.nsColor) },TextColor.current.rawValue,#selector(selectTextColor(_:)))
         // White glass always has dark text; with the main screen kept black, the choice still counts there.
@@ -623,6 +642,14 @@ private extension NSScreen {
         let offender=NSMenuItem(title:"Process name in bar on warnings",action:Alerts.muted ? nil:#selector(toggleOffender),keyEquivalent:"");offender.target=self;offender.state=OffenderName.isShown ? .on:.off;menu.addItem(offender)
         let hide=NSMenuItem(title:"Hide for 1 hour",action:#selector(hideHour),keyEquivalent:"");hide.target=self;menu.addItem(hide);menu.addItem(.separator());let quit=NSMenuItem(title:"Quit",action:#selector(quit),keyEquivalent:"q");quit.target=self;menu.addItem(quit);return menu
     }
+    private func opacityMenu() -> NSMenuItem {
+        let color=BarColor.current
+        let parent=NSMenuItem(title:"Opacity",action:nil,keyEquivalent:"");let submenu=NSMenu()
+        let slider=NSMenuItem();slider.view=OpacitySlider(value:color.opacity) { [weak self] value in color.setOpacity(value);self?.widgets.forEach { $0.refresh() } };submenu.addItem(slider)
+        let reset=NSMenuItem(title:"Default (\(Int((color.defaultOpacity*100).rounded()))%)",action:#selector(resetOpacity),keyEquivalent:"");reset.target=self;submenu.addItem(reset)
+        parent.submenu=submenu;return parent
+    }
+    @objc func resetOpacity() { BarColor.current.resetOpacity();widgets.forEach { $0.refresh() } }
     private func colorMenu(_ title:String,_ choices:[(title:String,value:String,color:NSColor)],_ selected:String,_ action:Selector) -> NSMenuItem {
         let parent=NSMenuItem(title:title,action:nil,keyEquivalent:"");let submenu=NSMenu()
         for choice in choices { let item=NSMenuItem(title:choice.title,action:action,keyEquivalent:"");item.target=self;item.representedObject=choice.value;item.image=swatch(choice.color);item.state=choice.value == selected ? .on:.off;submenu.addItem(item) }
