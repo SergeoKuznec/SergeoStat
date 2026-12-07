@@ -200,7 +200,7 @@ enum CodexUsage {
         search: for year in newest(root) {
             for month in newest(year) {
                 for day in newest(month) {
-                    found += newest(day).filter { $0.pathExtension == "jsonl" }
+                    found += newest(day).filter { $0.pathExtension == "jsonl" || ($0.pathExtension == "zst" && $0.deletingPathExtension().pathExtension == "jsonl") }
                     days += 1
                     if days >= 10 { break search }
                 }
@@ -214,13 +214,28 @@ enum CodexUsage {
         return best?.usage
     }
 
-    // The records are near the end; sessions grow to tens of megabytes.
+    // zstd's own tool, if this Mac has one: not bundled with SergeoStat, so a compressed session is read
+    // only when it is there, and skipped like a missing file otherwise.
+    static var zstdTool: String? {
+        ["/opt/homebrew/bin/unzstd", "/usr/local/bin/unzstd", "/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "/usr/bin/zstd"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    // The records are near the end; sessions grow to tens of megabytes. A compressed session has no such
+    // offset to seek to, so it is decompressed whole before its tail is searched like a plain one.
     static func latest(in file: URL, tail: Int = 1_048_576) -> (time: String, usage: Usage)? {
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
-        defer { try? handle.close() }
-        let size = (try? handle.seekToEnd()) ?? 0
-        try? handle.seek(toOffset: size > UInt64(tail) ? size - UInt64(tail) : 0)
-        guard let data = try? handle.readToEnd() else { return nil }
+        let data: Data
+        if file.pathExtension == "zst" {
+            guard let tool = zstdTool, let decompressed = runCommand(tool, ["-d", "-c", "-q", file.path], timeout: 10).data else { return nil }
+            data = decompressed.suffix(tail)
+        } else {
+            guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+            defer { try? handle.close() }
+            let size = (try? handle.seekToEnd()) ?? 0
+            try? handle.seek(toOffset: size > UInt64(tail) ? size - UInt64(tail) : 0)
+            guard let tailData = try? handle.readToEnd() else { return nil }
+            data = tailData
+        }
         for line in String(decoding: data, as: UTF8.self).split(separator: "\n").reversed() where line.contains("\"rate_limits\"") {
             if let record = parse(Data(line.utf8)) { return record }
         }
