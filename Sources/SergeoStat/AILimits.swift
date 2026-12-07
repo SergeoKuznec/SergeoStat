@@ -22,6 +22,8 @@ enum AIService: String, CaseIterable, Identifiable {
     case claude, codex
     var id: String { rawValue }
     var title: String { self == .claude ? "Claude" : "Codex" }
+    // Whether this Mac has anything to read: Claude's command line tool, or the records Codex keeps.
+    var isAvailable: Bool { self == .claude ? ClaudeUsage.tool != nil : FileManager.default.fileExists(atPath: CodexUsage.sessions.path) }
     private var bundleIdentifier: String { self == .claude ? "com.anthropic.claudefordesktop" : "com.openai.codex" }
 
     // The logo is taken from the app installed on this Mac, so none of these marks ships with SergeoStat.
@@ -324,9 +326,11 @@ struct UsageCard: View {
 struct UsageRow: View {
     @ObservedObject private var limits = AILimits.shared
     let ink: Color
+    var services = AIService.allCases.filter(\.isAvailable)
     var body: some View {
         HStack(alignment: .top, spacing: 28) {
-            ForEach(AIService.allCases) { UsageCard(service: $0, usage: limits.usage[$0], ink: ink) }
+            ForEach(services) { UsageCard(service: $0, usage: limits.usage[$0], ink: ink) }
+            if services.isEmpty { Text("Neither Claude Code nor Codex is on this Mac").font(.system(size: 10)).foregroundStyle(muted) }
         }
         .frame(maxWidth: .infinity)
     }
