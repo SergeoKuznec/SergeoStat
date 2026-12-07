@@ -1,9 +1,9 @@
 import SwiftUI
 import AppKit
 
-// How much of the Claude and Codex subscription limits is used: the 5 hour window and the week.
-// Nothing is signed in to here. Claude's figures come from its own command line tool, Codex's from the
-// records its tool keeps on disk, so they are as fresh as the last use of Codex on this Mac.
+// How much of the Claude, Codex and Kimi subscription limits is used: the 5 hour window and the longer one.
+// Nothing is signed in to here. Claude's and Kimi's figures come from their own command line tools, Codex's
+// from the records its tool keeps on disk, so they are as fresh as the last use of Codex on this Mac.
 
 struct Limit: Equatable {
     // 0...100; 100 means used up.
@@ -15,16 +15,36 @@ struct Limit: Equatable {
 
 struct Usage: Equatable {
     var session: Limit?
-    var week: Limit?
+    // The week, or the month on a plan that is counted by months.
+    var long: Limit?
+    var monthly = false
 }
 
 enum AIService: String, CaseIterable, Identifiable {
-    case claude, codex
+    case claude, codex, kimi
     var id: String { rawValue }
-    var title: String { self == .claude ? "Claude" : "Codex" }
-    // Whether this Mac has anything to read: Claude's command line tool, or the records Codex keeps.
-    var isAvailable: Bool { self == .claude ? ClaudeUsage.tool != nil : FileManager.default.fileExists(atPath: CodexUsage.sessions.path) }
-    private var bundleIdentifier: String { self == .claude ? "com.anthropic.claudefordesktop" : "com.openai.codex" }
+    var title: String {
+        switch self {
+        case .claude: return "Claude"
+        case .codex: return "Codex"
+        case .kimi: return "Kimi"
+        }
+    }
+    // Whether this Mac has anything to read: a command line tool, or the records Codex keeps.
+    var isAvailable: Bool {
+        switch self {
+        case .claude: return ClaudeUsage.tool != nil
+        case .codex: return FileManager.default.fileExists(atPath: CodexUsage.sessions.path)
+        case .kimi: return KimiUsage.tool != nil
+        }
+    }
+    private var bundleIdentifier: String {
+        switch self {
+        case .claude: return "com.anthropic.claudefordesktop"
+        case .codex: return "com.openai.codex"
+        case .kimi: return "com.moonshot.kimichat"
+        }
+    }
 
     // The logo is taken from the app installed on this Mac, so none of these marks ships with SergeoStat.
     @MainActor private static var marks: [AIService: NSImage?] = [:]
@@ -37,7 +57,8 @@ enum AIService: String, CaseIterable, Identifiable {
         return image
     }
 
-    // Claude's sign is white on orange, Codex's is dark on white: each is told from its tile by brightness.
+    // Claude's sign is white on orange, Codex's is dark on white, Kimi's white and blue on black:
+    // each is told from its tile by brightness.
     // Nil when the icon no longer looks like that, and a letter stands in.
     @MainActor private func cutOut(_ icon: NSImage) -> NSImage? {
         let side = 128
@@ -54,10 +75,17 @@ enum AIService: String, CaseIterable, Identifiable {
             for x in 0..<side {
                 let at = pixels + y * side * 4 + x * 4
                 let alpha = Double(at[3]) / 255
-                // The middle of the tile only: its rim and shadow are bright or dark too.
-                let inside = hypot(Double(x) - 63.5, Double(y) - 63.5) < 41 && alpha > 0.5
+                // The middle of the tile only: its rim and shadow are bright or dark too. Kimi's tile is
+                // sprayed with specks, so its letter and the dot above it are boxed in separately.
+                let boxed = (34...86 ~= x && 34...89 ~= y) || (86...101 ~= x && 27...42 ~= y)
+                let inside = (self == .kimi ? boxed : hypot(Double(x) - 63.5, Double(y) - 63.5) < 41) && alpha > 0.5
                 let green = alpha > 0 ? Double(at[1]) / 255 / alpha : 0
-                let amount = self == .claude ? (green - 0.6) / 0.3 : (0.75 - green) / 0.35
+                let amount: Double
+                switch self {
+                case .claude: amount = (green - 0.6) / 0.3
+                case .codex: amount = (0.75 - green) / 0.35
+                case .kimi: amount = (green - 0.25) / 0.25
+                }
                 let value = inside ? UInt8(min(1, max(0, amount)) * 255) : 0
                 at[0] = 0; at[1] = 0; at[2] = 0; at[3] = value
                 if value > 127 { left = min(left, x); right = max(right, x); top = min(top, y); bottom = max(bottom, y) }
@@ -71,7 +99,30 @@ enum AIService: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - Reading the two sources
+// MARK: - Reading the sources
+
+// The tool being asked right now, so that quitting can end it.
+final class RunningTool {
+    private let lock = NSLock()
+    private var running: pid_t = 0
+    func mark(_ pid: pid_t) { lock.lock(); running = pid; lock.unlock() }
+    func cancel() {
+        lock.lock()
+        defer { lock.unlock() }
+        // Only a process that is still our own child: the number of one that has ended may be another's by now.
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        if running > 0, proc_pidinfo(running, PROC_PIDTBSDINFO, 0, &info, size) == size, pid_t(info.pbi_ppid) == getpid() { kill(running, SIGKILL) }
+        running = 0
+    }
+}
+
+// An app started at login gets a bare PATH; a script version of a tool needs to find its interpreter.
+private func toolEnvironment(_ tool: String) -> [String: String] {
+    var environment = ProcessInfo.processInfo.environment
+    environment["PATH"] = "\(URL(fileURLWithPath: tool).deletingLastPathComponent().path):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+    return environment
+}
 
 enum ClaudeUsage {
     static var tool: String? {
@@ -80,27 +131,15 @@ enum ClaudeUsage {
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    // The running question, so that quitting can end it.
-    private static let lock = NSLock()
-    private static var running: pid_t = 0
-    private static func mark(_ pid: pid_t) { lock.lock(); running = pid; lock.unlock() }
-    static func cancel() {
-        lock.lock()
-        defer { lock.unlock() }
-        if running > 0 { kill(running, SIGKILL) }
-        running = 0
-    }
+    static let running = RunningTool()
 
     // `/usage` is answered by the tool itself: no model is called. No hooks, servers or saved session.
     static func read() -> Usage? {
         guard let tool else { return nil }
-        var environment = ProcessInfo.processInfo.environment
-        // An app started at login gets a bare PATH; a script version of the tool needs to find its interpreter.
-        environment["PATH"] = "\(URL(fileURLWithPath: tool).deletingLastPathComponent().path):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         // Gives up on time even if a child of the tool keeps the pipe open.
         let answer = runCommand(tool, ["-p", "/usage", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""],
-                                timeout: 30, environment: environment, directory: FileManager.default.temporaryDirectory, started: mark)
-        mark(0)
+                                timeout: 30, environment: toolEnvironment(tool), directory: FileManager.default.temporaryDirectory, started: running.mark)
+        running.mark(0)
         return answer.data.flatMap { parse(String(decoding: $0, as: UTF8.self)) }
     }
 
@@ -114,9 +153,9 @@ enum ClaudeUsage {
                   let used = Double(match.1) else { continue }
             let zone = match.3.flatMap { TimeZone(identifier: String($0)) } ?? .current
             let limit = Limit(used: min(100, used), resets: match.2.flatMap { date(String($0), zone: zone, now: now) })
-            if isSession { usage.session = limit } else { usage.week = limit }
+            if isSession { usage.session = limit } else { usage.long = limit }
         }
-        return usage.session == nil && usage.week == nil ? nil : usage
+        return usage.session == nil && usage.long == nil ? nil : usage
     }
 
     // The reset time is written without a year, and without a date or minutes when those go without saying.
@@ -198,20 +237,127 @@ enum CodexUsage {
             let resets = (window["resets_at"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
             return Limit(used: min(100, max(0, used)), resets: resets)
         }
-        let usage = Usage(session: limit("primary"), week: limit("secondary"))
-        return usage.session == nil && usage.week == nil ? nil : (time, usage)
+        let usage = Usage(session: limit("primary"), long: limit("secondary"))
+        return usage.session == nil && usage.long == nil ? nil : (time, usage)
+    }
+}
+
+// Kimi's tool gives its limits only through its own local server: it is started on this Mac alone,
+// asked once and stopped. The key of that server is new talk between the two and is kept nowhere.
+enum KimiUsage {
+    static var tool: String? {
+        ["\(NSHomeDirectory())/.kimi-code/bin/kimi", "/opt/homebrew/bin/kimi", "/usr/local/bin/kimi"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    static let running = RunningTool()
+    // The server ends itself after this long, should SergeoStat be gone before it could stop it.
+    static let life = 30
+
+    static func read() -> Usage? {
+        guard let tool else { return nil }
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        // The alarm stays set when perl turns into the tool. Port 0: any free one.
+        task.arguments = ["-e", "alarm shift; exec { $ARGV[0] } @ARGV", String(life), tool, "web", "--no-open", "--port", "0"]
+        task.environment = toolEnvironment(tool)
+        task.currentDirectoryURL = FileManager.default.temporaryDirectory
+        task.standardInput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        let exited = DispatchSemaphore(value: 0)
+        task.terminationHandler = { _ in exited.signal() }
+        guard (try? task.run()) != nil else { return nil }
+        running.mark(task.processIdentifier)
+        defer {
+            task.terminate()
+            if exited.wait(timeout: .now() + 2) == .timedOut {
+                kill(task.processIdentifier, SIGKILL)
+                _ = exited.wait(timeout: .now() + 1)
+            }
+            running.mark(0)
+            try? pipe.fileHandleForReading.close()
+        }
+        guard let server = address(from: pipe.fileHandleForReading.fileDescriptor, timeout: 15) else { return nil }
+        return ask(port: server.port, token: server.token).flatMap { parse($0) }
+    }
+
+    // Waits for the line with the address and the key.
+    private static func address(from descriptor: Int32, timeout: TimeInterval) -> (port: Int, token: String)? {
+        let deadline = Date().addingTimeInterval(timeout)
+        var text = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while Date() < deadline, text.count < 65_536 {
+            var request = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&request, 1, 200)
+            if ready < 0 && errno != EINTR { return nil }
+            if ready <= 0 { continue }
+            let count = Darwin.read(descriptor, &buffer, buffer.count)
+            if count < 0 && errno == EINTR { continue }
+            guard count > 0 else { return nil }
+            text.append(buffer, count: count)
+            if let found = address(in: String(decoding: text, as: UTF8.self)) { return found }
+        }
+        return nil
+    }
+
+    // "Local:    http://127.0.0.1:58699/#token=…"; the space after it shows the key has arrived whole.
+    static func address(in text: String) -> (port: Int, token: String)? {
+        let plain = text.replacing(#/\x1b\[[0-9;?]*[A-Za-z]/#, with: "")
+        guard let match = plain.firstMatch(of: ##/http://127\.0\.0\.1:([0-9]+)/#token=([A-Za-z0-9._~+=-]+)\s/##), let port = Int(match.1) else { return nil }
+        return (port, String(match.2))
+    }
+
+    private static func ask(port: Int, token: String) -> Data? {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/api/v1/oauth/usage") else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let setup = URLSessionConfiguration.ephemeral
+        // Never by way of a proxy: this stays on the Mac.
+        setup.connectionProxyDictionary = [:]
+        let session = URLSession(configuration: setup)
+        defer { session.invalidateAndCancel() }
+        let done = DispatchSemaphore(value: 0)
+        var answer: Data?
+        session.dataTask(with: request) { data, response, _ in
+            if (response as? HTTPURLResponse)?.statusCode == 200 { answer = data }
+            done.signal()
+        }.resume()
+        return done.wait(timeout: .now() + 12) == .success ? answer : nil
+    }
+
+    static func parse(_ data: Data, now: Date = Date()) -> Usage? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let quota = (root["data"] as? [String: Any])?["quota"] as? [String: Any],
+              let windows = quota["usages"] as? [String: Any] else { return nil }
+        let plain = ISO8601DateFormatter(), precise = ISO8601DateFormatter()
+        precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func limit(_ key: String) -> Limit? {
+            guard let window = windows[key] as? [String: Any], let ratio = (window["usedRatio"] as? NSNumber)?.doubleValue else { return nil }
+            let resets = (window["resetAt"] as? String).flatMap { plain.date(from: $0) ?? precise.date(from: $0) }
+            // A window already over must not win the choice between the week and the month.
+            return Limit(used: min(100, max(0, ratio * 100)), resets: resets).now(now)
+        }
+        let week = limit("limit7d"), month = limit("monthTotal") ?? limit("monthCode")
+        // Of a week and a month, the one closer to running out.
+        let monthly = month.map { month in week.map { month.used > $0.used } ?? true } ?? false
+        let usage = Usage(session: limit("limit5h"), long: monthly ? month : week, monthly: monthly)
+        return usage.session == nil && usage.long == nil ? nil : usage
     }
 }
 
 // MARK: - Keeping them current
 
-// Reads only while the extra is on: Codex's file every minute, Claude's tool every five, as it starts a program.
+// Reads only while the extra is on: Codex's file every minute, Claude's tool every five, as it starts a program,
+// and Kimi's every ten, as its server takes about 400 MB for the two seconds it runs.
 @MainActor final class AILimits: ObservableObject {
     static let shared = AILimits()
     @Published private(set) var usage: [AIService: Usage] = [:]
     var onChange: (() -> Void)?
     private var timer: Timer?
     private var lastClaude: Date?
+    private var lastKimi: Date?
     private var reading = false
     private let queue = DispatchQueue(label: "io.github.sergeokuznec.sergeostat.ailimits", qos: .utility)
 
@@ -221,6 +367,7 @@ enum CodexUsage {
             timer?.invalidate()
             timer = nil
             lastClaude = nil
+            lastKimi = nil
             if !usage.isEmpty { usage = [:]; onChange?() }
             return
         }
@@ -237,23 +384,27 @@ enum CodexUsage {
         reading = true
         let askClaude = lastClaude.map { Date().timeIntervalSince($0) >= 290 } != false
         if askClaude { lastClaude = Date() }
+        let askKimi = lastKimi.map { Date().timeIntervalSince($0) >= 590 } != false
+        if askKimi { lastKimi = Date() }
         queue.async { [weak self] in
             let codex = CodexUsage.read()
             let claude = askClaude ? ClaudeUsage.read() : nil
+            let kimi = askKimi ? KimiUsage.read() : nil
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.take(claude: claude, askedClaude: askClaude, codex: codex) }
+                MainActor.assumeIsolated { self?.take(claude: claude, askedClaude: askClaude, kimi: kimi, askedKimi: askKimi, codex: codex) }
             }
         }
     }
 
-    private func take(claude: Usage?, askedClaude: Bool, codex: Usage?) {
+    private func take(claude: Usage?, askedClaude: Bool, kimi: Usage?, askedKimi: Bool, codex: Usage?) {
         reading = false
         guard Extra.aiLimits.isOn else { return }
         var next = usage
         // A failed question leaves a dash, not figures that may be long out of date.
         if askedClaude { next[.claude] = claude }
+        if askedKimi { next[.kimi] = kimi }
         next[.codex] = codex
-        next = next.mapValues { Usage(session: $0.session?.now(), week: $0.week?.now()) }
+        next = next.mapValues { Usage(session: $0.session?.now(), long: $0.long?.now(), monthly: $0.monthly) }
         guard next != usage else { return }
         usage = next
         onChange?()
@@ -290,17 +441,18 @@ struct UsageRing: View {
     }
 }
 
-// One service in the panel: the ring with the 5 hour reset beside it, the week as a short bar below with its reset.
+// One service in the panel: the ring with the 5 hour reset beside it, the week or month as a short bar below with its reset.
 struct UsageCard: View {
     let service: AIService
     let usage: Usage?
     let ink: Color
+    var width: CGFloat = 106
 
     private func clock(_ date: Date?) -> String { date.map { $0.formatted(date: .omitted, time: .shortened) } ?? "" }
     private func day(_ date: Date?) -> String { date.map { $0.formatted(.dateTime.day().month(.abbreviated).hour().minute()) } ?? "" }
 
     var body: some View {
-        let session = usage?.session, week = usage?.week
+        let session = usage?.session, long = usage?.long
         VStack(spacing: 5) {
             HStack(spacing: 7) {
                 UsageRing(service: service, used: session?.used)
@@ -310,27 +462,28 @@ struct UsageCard: View {
             HStack(spacing: 6) {
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.primary.opacity(0.15))
-                    Capsule().fill(Color.primary.opacity(0.85)).frame(width: 62 * CGFloat((week?.used ?? 0) / 100))
+                    Capsule().fill(Color.primary.opacity(0.85)).frame(width: 62 * CGFloat((long?.used ?? 0) / 100))
                 }
                 .frame(width: 62, height: 5)
-                Text(week.map { "\(Int($0.used.rounded()))%" } ?? "—").font(.system(size: 10)).monospacedDigit().foregroundStyle(ink)
+                Text(long.map { "\(Int($0.used.rounded()))%" } ?? "—").font(.system(size: 10)).monospacedDigit().foregroundStyle(ink)
             }
-            .help("\(service.title), weekly limit")
-            Text(day(week?.resets)).font(.system(size: 9)).foregroundStyle(muted).frame(height: 11)
+            .help("\(service.title), \(usage?.monthly == true ? "monthly" : "weekly") limit")
+            Text(day(long?.resets)).font(.system(size: 9)).foregroundStyle(muted).frame(height: 11)
         }
-        .frame(width: 106)
+        .frame(width: width)
     }
 }
 
-// Both services side by side.
+// The services side by side; three need to stand closer to fit a column.
 struct UsageRow: View {
     @ObservedObject private var limits = AILimits.shared
     let ink: Color
     var services = AIService.allCases.filter(\.isAvailable)
     var body: some View {
-        HStack(alignment: .top, spacing: 28) {
-            ForEach(services) { UsageCard(service: $0, usage: limits.usage[$0], ink: ink) }
-            if services.isEmpty { Text("Neither Claude Code nor Codex is on this Mac").font(.system(size: 10)).foregroundStyle(muted) }
+        let crowded = services.count > 2
+        HStack(alignment: .top, spacing: crowded ? 12 : 28) {
+            ForEach(services) { UsageCard(service: $0, usage: limits.usage[$0], ink: ink, width: crowded ? 100 : 106) }
+            if services.isEmpty { Text("No Claude Code, Codex or Kimi Code on this Mac").font(.system(size: 10)).foregroundStyle(muted) }
         }
         .frame(maxWidth: .infinity)
     }

@@ -921,7 +921,7 @@ private extension NSScreen {
             entry.representedObject = extra.rawValue
             submenu.addItem(entry)
         }
-        let limits = NSMenuItem(title: "AI limits (Claude, Codex)", action: nil, keyEquivalent: "")
+        let limits = NSMenuItem(title: "AI limits (Claude, Codex, Kimi)", action: nil, keyEquivalent: "")
         limits.state = Extra.aiLimits.isOn ? .on : .off
         let limitsMenu = NSMenu()
         for (title, extra) in [("Show in panel", Extra.aiLimits), ("Also in bar", .aiLimitsInBar)] {
@@ -997,7 +997,8 @@ private extension NSScreen {
         restoreTimer?.invalidate()
         updateTimer?.invalidate()
         SpeedTest.shared.cancel()
-        ClaudeUsage.cancel()
+        ClaudeUsage.running.cancel()
+        KimiUsage.running.cancel()
         KeepAwake.shared.set(.off)
     }
 }
