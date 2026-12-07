@@ -407,9 +407,6 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         }
     }
 
-    // Long enough that a cursor passing by on its way to a browser's tabs opens nothing; a click opens at once.
-    static let hoverDelay: TimeInterval = 1
-
     func enter() {
         guard NSApp.modalWindow == nil else { return }
         endBurst()
@@ -423,7 +420,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
             self.setExpanded(true)
         }
         hoverWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverDelay, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + HoverDelay.current.seconds, execute: work)
     }
 
     func leave() {
@@ -875,6 +872,9 @@ private extension NSScreen {
         let layoutItem=NSMenuItem(title:"Panel layout",action:nil,keyEquivalent:"");let layoutMenu=NSMenu()
         for layout in PanelLayout.allCases { let item=NSMenuItem(title:layout.title,action:#selector(selectLayout(_:)),keyEquivalent:"");item.target=self;item.representedObject=layout.rawValue;item.state=PanelLayout.current == layout ? .on:.off;layoutMenu.addItem(item) }
         layoutItem.submenu=layoutMenu;menu.addItem(layoutItem)
+        let delayItem=NSMenuItem(title:"Open panel on hover",action:nil,keyEquivalent:"");let delayMenu=NSMenu()
+        for delay in HoverDelay.allCases { let item=NSMenuItem(title:delay.title,action:#selector(selectHoverDelay(_:)),keyEquivalent:"");item.target=self;item.representedObject=delay.rawValue;item.state=HoverDelay.current == delay ? .on:.off;delayMenu.addItem(item) }
+        delayItem.submenu=delayMenu;menu.addItem(delayItem)
         let styleItem=NSMenuItem(title:"Bar style",action:nil,keyEquivalent:"");let styleMenu=NSMenu()
         for style in BarStyle.allCases { let item=NSMenuItem(title:style.title,action:#selector(selectStyle(_:)),keyEquivalent:"");item.target=self;item.representedObject=style.rawValue;item.state=BarStyle.current == style ? .on:.off;styleMenu.addItem(item) }
         styleItem.submenu=styleMenu;menu.addItem(styleItem)
@@ -979,6 +979,9 @@ private extension NSScreen {
     func setStyle(_ style:BarStyle) { BarStyle.current=style;widgets.forEach { $0.refresh() } }
     @objc func selectLayout(_ item:NSMenuItem) { if let layout=(item.representedObject as? String).flatMap(PanelLayout.init) { setLayout(layout) } }
     func setLayout(_ layout:PanelLayout) { PanelLayout.current=layout;widgets.forEach { $0.applyLayout() } }
+    @objc func selectHoverDelay(_ sender: NSMenuItem) {
+        if let delay = (sender.representedObject as? String).flatMap(HoverDelay.init) { HoverDelay.current = delay }
+    }
     @objc func toggleLogin() { do { if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register();if SMAppService.mainApp.status == .requiresApproval { showError("Allow it in System Settings → General → Login Items.") } } } catch { showError(error.localizedDescription) } }
     func showError(_ text:String) { let alert=NSAlert();alert.messageText="Launch at login";alert.informativeText=text;NSApp.activate();alert.runModal() }
     private func unhide() {

@@ -345,6 +345,31 @@ struct Sparkline: View {
         }.frame(height:35).accessibilityHidden(true)
     }
 }
+// How long the pointer rests on the bar before the panel opens; a click opens it at once whatever is chosen.
+enum HoverDelay: String, CaseIterable {
+    case none, one, two
+    private static let key = "hoverDelay"
+    static var current: HoverDelay {
+        get { UserDefaults.standard.string(forKey: key).flatMap(HoverDelay.init) ?? .one }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
+    }
+    var title: String {
+        switch self {
+        case .none: return "Immediately"
+        case .one: return "After 1 second"
+        case .two: return "After 2 seconds"
+        }
+    }
+    // "Immediately" still waits a moment, so that a cursor flying across does not flash the panel.
+    var seconds: TimeInterval {
+        switch self {
+        case .none: return 0.15
+        case .one: return 1
+        case .two: return 2
+        }
+    }
+}
+
 enum PanelLayout: String, CaseIterable {
     case vertical, wide
     private static let key = "panelLayout"
