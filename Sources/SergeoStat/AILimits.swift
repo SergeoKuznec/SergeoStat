@@ -414,7 +414,8 @@ enum KimiUsage {
 // MARK: - Views
 
 // The logo inside a ring that fills as the 5 hour limit is used; a full circle means it is used up.
-// Over the last tenth the filled part reddens with every percent, to a deep wine red when nothing is left.
+// Over the last tenth the filled part reddens with every percent, to a deep wine red when nothing is left;
+// then the logo is struck through as well, until the limit comes back.
 struct UsageRing: View {
     let service: AIService
     let used: Double?
@@ -440,6 +441,8 @@ struct UsageRing: View {
                 .stroke(arc, style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             logo.frame(width: size * 0.54, height: size * 0.54).opacity(used == nil ? 0.35 : 0.85)
+            // From corner to corner of the ring, top left to bottom right, as on a "no entry" sign.
+            if let used, used.rounded() >= 100 { Capsule().fill(arc).frame(width: size - line, height: line * 1.2).rotationEffect(.degrees(45)) }
         }
         .padding(line / 2)
         .frame(width: size, height: size)
