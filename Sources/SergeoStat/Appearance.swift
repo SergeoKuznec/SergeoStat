@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 // Background of the bar and the panel. All dark, so the muted labels and charts stay readable on each.
-// Glass is a light tint over a blur of whatever is behind the window.
+// Glass is a dark tint, like tinted glass, over a blur of whatever is behind the window.
 enum BarColor: String, CaseIterable {
     case black, graphite, navy, blue, green, burgundy, purple, glass
     private static let key = "barColor"
@@ -22,9 +22,9 @@ enum BarColor: String, CaseIterable {
         case .purple: (0.18, 0.09, 0.33)
         }
     }
-    var color: Color { Color(.sRGB, red: rgb.0, green: rgb.1, blue: rgb.2, opacity: self == .glass ? 0.3 : 1) }
-    // Menu sample; glass shows as a see-through gray.
-    var nsColor: NSColor { self == .glass ? NSColor(white: 0.6, alpha: 0.45) : NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1) }
+    var color: Color { Color(.sRGB, red: rgb.0, green: rgb.1, blue: rgb.2, opacity: self == .glass ? 0.6 : 1) }
+    // Menu sample; glass shows as a see-through dark gray.
+    var nsColor: NSColor { self == .glass ? NSColor(white: 0.25, alpha: 0.65) : NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1) }
 }
 
 // Colour of the readings. Yellow, orange, red and pink are left out: warnings use that range.
