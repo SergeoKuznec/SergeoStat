@@ -156,6 +156,12 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         root.showDevices = Extra.devices.isOn
         root.hasFolder = FolderShortcuts.barSlot != nil
         root.openFolder = { [weak header] in header?.cornerClicked?() }
+        if Extra.aiLimits.isOn && Extra.aiLimitsInBar.isOn {
+            // Only services with figures: an empty ring would be a permanent blank on a Mac without that tool.
+            root.rings = AIService.allCases.compactMap { service in
+                AILimits.shared.usage[service].map { (service: service, used: $0.session?.used) }
+            }
+        }
         let host: DisplayHostingView<CompactView>
         if let existing = compactHost {
             host = existing
@@ -356,6 +362,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         root.showTemperature = Extra.temperature.isOn
         root.showDevices = Extra.devices.isOn
         root.showBusiest = Extra.busiest.isOn
+        root.showAILimits = Extra.aiLimits.isOn
         root.folders = FolderShortcuts.paths
         var view = root
         // Deferred: the dialog replaces the panel whose button is still handling the click.
@@ -583,6 +590,8 @@ private extension NSScreen {
             self?.wobble(times: 3)
         }
         KeepAwake.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
+        AILimits.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
+        AILimits.shared.apply()
         // With alerts on, one wobble when a device's battery runs low, not again until it has been charged or reconnected.
         extras = monitor.$sample.sink { [weak self] sample in
             guard let self else { return }
@@ -912,6 +921,20 @@ private extension NSScreen {
             entry.representedObject = extra.rawValue
             submenu.addItem(entry)
         }
+        let limits = NSMenuItem(title: "AI limits (Claude, Codex)", action: nil, keyEquivalent: "")
+        limits.state = Extra.aiLimits.isOn ? .on : .off
+        let limitsMenu = NSMenu()
+        for (title, extra) in [("Show in panel", Extra.aiLimits), ("Also in bar", .aiLimitsInBar)] {
+            // The bar rings need the limits to be read.
+            let usable = extra == .aiLimits || Extra.aiLimits.isOn
+            let entry = NSMenuItem(title: title, action: usable ? #selector(toggleExtra(_:)) : nil, keyEquivalent: "")
+            entry.target = self
+            entry.state = usable && extra.isOn ? .on : .off
+            entry.representedObject = extra.rawValue
+            limitsMenu.addItem(entry)
+        }
+        limits.submenu = limitsMenu
+        submenu.addItem(limits)
         parent.submenu = submenu
         return parent
     }
@@ -921,6 +944,7 @@ private extension NSScreen {
     @objc func toggleExtra(_ item: NSMenuItem) {
         guard let extra = (item.representedObject as? String).flatMap(Extra.init) else { return }
         extra.toggle()
+        if extra == .aiLimits { AILimits.shared.apply() }
         widgets.forEach { $0.refresh() }
     }
     private func opacityMenu() -> NSMenuItem {
@@ -973,6 +997,7 @@ private extension NSScreen {
         restoreTimer?.invalidate()
         updateTimer?.invalidate()
         SpeedTest.shared.cancel()
+        ClaudeUsage.cancel()
         KeepAwake.shared.set(.off)
     }
 }

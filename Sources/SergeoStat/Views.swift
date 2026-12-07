@@ -163,6 +163,8 @@ struct CompactView: View {
     var showDevices = false
     // A sign left of CPU that opens one chosen folder.
     var hasFolder = false
+    // 5 hour limits as rings between the folder sign and CPU; nil in a ring means no figure.
+    var rings: [(service: AIService, used: Double?)] = []
     // For VoiceOver, which cannot click a spot on the bar.
     var openFolder: () -> Void = {}
     // Height of the panel's shoulders beside the bar while it is attached.
@@ -216,7 +218,12 @@ struct CompactView: View {
     private var timerWidth: CGFloat { max(Self.textWidth(timerText ?? ""), Self.textWidth("00:00")) }
     private static let iconWidth: CGFloat = 13
     private var folderWidth: CGFloat { hasFolder ? Self.iconWidth + 8 : 0 }
-    private var leftWidth: CGFloat { folderWidth + cpuWidth + 8 + gpuWidth + (temperatureText == nil ? 0 : 8 + temperatureWidth) }
+    private var ringSize: CGFloat { min(21, height - 4) }
+    private var ringsWidth: CGFloat { rings.isEmpty ? 0 : CGFloat(rings.count) * (ringSize + 4) + 4 }
+    private var ringRow: some View {
+        HStack(spacing: 4) { ForEach(rings, id: \.service) { UsageRing(service: $0.service, used: $0.used, size: ringSize) } }
+    }
+    private var leftWidth: CGFloat { folderWidth + ringsWidth + cpuWidth + 8 + gpuWidth + (temperatureText == nil ? 0 : 8 + temperatureWidth) }
     private var folderSign: some View { Image(systemName: "folder.fill").font(.system(size: 11)).frame(width: Self.iconWidth).opacity(0.75) }
     // How far from the bar's left edge a click means the folder; 0 without one.
     var folderZone: CGFloat {
@@ -249,6 +256,7 @@ struct CompactView: View {
     }
     private var spoken: String {
         var parts = hasFolder ? ", folder shortcut" : ""
+        for ring in rings { if let used = ring.used { parts += ", \(ring.service.title) \(Int(used.rounded()))% used" } }
         if let temperatureText { parts += ", chip \(temperatureText)" }
         if let timerText { parts += ", timer \(timerText)" }
         if awake { parts += ", kept awake" }
@@ -273,6 +281,7 @@ struct CompactView: View {
             if notchWidth > 0 {
                 HStack(spacing: 4) {
                     if hasFolder { folderSign.padding(.trailing, 4) }
+                    if !rings.isEmpty { ringRow.padding(.trailing, 4) }
                     Text(cpuText).frame(width: cpuWidth)
                     Text(gpuText).frame(width: gpuWidth).padding(.leading, 4)
                     if let temperatureText { faint(temperatureText, temperatureWidth).padding(.leading, 4) }
@@ -288,6 +297,7 @@ struct CompactView: View {
                 .frame(width: earWidth)
             } else {
                 if hasFolder { folderSign }
+                if !rings.isEmpty { ringRow }
                 Text(cpuText).frame(width: cpuWidth)
                 Text("·").foregroundStyle(muted)
                 // The temperature belongs to the chip's readings: next to GPU, as on a notched screen.
@@ -357,6 +367,7 @@ struct ExpandedView: View {
     var showTemperature = false
     var showDevices = false
     var showBusiest = false
+    var showAILimits = false
     // Four places, empty ones included; shown once any of them has a folder.
     var folders: [String] = []
     var openFolder: (Int) -> Void = { _ in }
@@ -394,6 +405,7 @@ struct ExpandedView: View {
         memory
         memoryStats
         if hasFolders { separator;folderGrid }
+        if showAILimits { separator;aiLimits }
         separator
         processError
         ramList
@@ -414,7 +426,7 @@ struct ExpandedView: View {
             HStack(alignment:.top,spacing:0) {
                 column { ramChart;ramList;separator;memory;memoryStats;if hasFolders { separator;folderGrid } }
                 columnSeparator
-                column { cpuChart;cpuList;separator;cores;loadUptime;if showBusiest { separator;busiest } }
+                column { cpuChart;cpuList;separator;cores;loadUptime;if showAILimits { separator;aiLimits };if showBusiest { separator;busiest } }
                 columnSeparator
                 column { gpuChart;gpuList;separator;networkDisk;power;if showDevices { separator;devices } }
             }.fixedSize(horizontal:false,vertical:true)
@@ -463,6 +475,7 @@ struct ExpandedView: View {
     private var networkDisk:some View { VStack(alignment:.leading,spacing:9) { HStack { detail("Network ↓ / ↑","\(rate(sample.received)) / \(rate(sample.sent))");Spacer();detail("Disk · free / total","\(bytes(sample.diskFree)) / \(bytes(sample.diskTotal))") };SpeedTestRow(ink:ink) } }
     private var loadUptime:some View { HStack { detail("Load average",sample.load.map { String(format:"%.2f",$0) }.joined(separator:" · "));Spacer();if showTemperature,let value=sample.temperature { detail("Chip temp · CPU + GPU","\(Int(value.rounded()))°C");Spacer() };detail("Uptime",uptime(sample.uptime)) } }
     private var power:some View { HStack { if let battery=sample.battery { detail(sample.power=="AC power" ? "Battery · AC power":"Battery","\(battery)%") } else { Text("Power: no battery").font(.system(size:10)).foregroundStyle(muted) };if let input=sample.powerIn { Spacer();detail("From charger",watts(input)+(sample.adapterWatts.map { " of \($0) W" } ?? "")) };if let use=sample.powerUse { Spacer();detail("Mac uses",watts(use)) };Spacer();Text(sample.date,style:.time).font(.system(size:10,design:.monospaced)).foregroundStyle(muted) } }
+    private var aiLimits: some View { VStack(alignment: .leading, spacing: 6) { label("AI LIMITS"); UsageRow(ink: ink) } }
     private var folderGrid: some View {
         VStack(alignment: .leading, spacing: 6) {
             label("FOLDERS")

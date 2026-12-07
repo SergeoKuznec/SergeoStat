@@ -30,10 +30,14 @@ struct Sample: Codable {
     var pressureName: String { pressure == 4 ? "Critical" : pressure == 2 ? "Elevated" : pressure == 1 ? "Normal" : "Unavailable" }
 }
 // Runs a short-lived tool without risking a pipe deadlock or a hang of the collector queue.
-func runCommand(_ path: String, _ arguments: [String], timeout: TimeInterval = 3) -> (data: Data?, error: String?) {
+func runCommand(_ path: String, _ arguments: [String], timeout: TimeInterval = 3, environment: [String: String]? = nil,
+                directory: URL? = nil, started: (pid_t) -> Void = { _ in }) -> (data: Data?, error: String?) {
     let task = Process()
     task.executableURL = URL(fileURLWithPath: path)
     task.arguments = arguments
+    if let environment { task.environment = environment }
+    if let directory { task.currentDirectoryURL = directory }
+    task.standardInput = FileHandle.nullDevice
     let pipe = Pipe()
     task.standardOutput = pipe
     task.standardError = FileHandle.nullDevice
@@ -44,6 +48,7 @@ func runCommand(_ path: String, _ arguments: [String], timeout: TimeInterval = 3
     } catch {
         return (nil, "Could not run \(path): \(error.localizedDescription)")
     }
+    started(task.processIdentifier)
     defer { try? pipe.fileHandleForReading.close() }
 
     let deadline = DispatchTime.now() + timeout

@@ -1,0 +1,333 @@
+import SwiftUI
+import AppKit
+
+// How much of the Claude and Codex subscription limits is used: the 5 hour window and the week.
+// Nothing is signed in to here. Claude's figures come from its own command line tool, Codex's from the
+// records its tool keeps on disk, so they are as fresh as the last use of Codex on this Mac.
+
+struct Limit: Equatable {
+    // 0...100; 100 means used up.
+    let used: Double
+    let resets: Date?
+    // A window whose reset time has passed is full again, whatever was recorded before.
+    func now(_ date: Date = Date()) -> Limit { resets.map { $0 <= date } == true ? Limit(used: 0, resets: nil) : self }
+}
+
+struct Usage: Equatable {
+    var session: Limit?
+    var week: Limit?
+}
+
+enum AIService: String, CaseIterable, Identifiable {
+    case claude, codex
+    var id: String { rawValue }
+    var title: String { self == .claude ? "Claude" : "Codex" }
+    private var bundleIdentifier: String { self == .claude ? "com.anthropic.claudefordesktop" : "com.openai.codex" }
+
+    // The logo is taken from the app installed on this Mac, so none of these marks ships with SergeoStat.
+    @MainActor private static var marks: [AIService: NSImage?] = [:]
+    // The sign alone, cut out of the app's icon, to be painted in the colour of the text.
+    @MainActor var mark: NSImage? {
+        if let known = Self.marks[self] { return known }
+        let image = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)
+            .flatMap { cutOut(NSWorkspace.shared.icon(forFile: $0.path)) }
+        Self.marks[self] = image
+        return image
+    }
+
+    // Claude's sign is white on orange, Codex's is dark on white: each is told from its tile by brightness.
+    // Nil when the icon no longer looks like that, and a letter stands in.
+    @MainActor private func cutOut(_ icon: NSImage) -> NSImage? {
+        let side = 128
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+                                            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: side * 4, bitsPerPixel: 32),
+              let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        icon.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let pixels = bitmap.bitmapData else { return nil }
+        var left = side, right = -1, top = side, bottom = -1
+        for y in 0..<side {
+            for x in 0..<side {
+                let at = pixels + y * side * 4 + x * 4
+                let alpha = Double(at[3]) / 255
+                // The middle of the tile only: its rim and shadow are bright or dark too.
+                let inside = hypot(Double(x) - 63.5, Double(y) - 63.5) < 41 && alpha > 0.5
+                let green = alpha > 0 ? Double(at[1]) / 255 / alpha : 0
+                let amount = self == .claude ? (green - 0.6) / 0.3 : (0.75 - green) / 0.35
+                let value = inside ? UInt8(min(1, max(0, amount)) * 255) : 0
+                at[0] = 0; at[1] = 0; at[2] = 0; at[3] = value
+                if value > 127 { left = min(left, x); right = max(right, x); top = min(top, y); bottom = max(bottom, y) }
+            }
+        }
+        guard right - left > 20, bottom - top > 20, let full = bitmap.cgImage,
+              let cropped = full.cropping(to: CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)) else { return nil }
+        let image = NSImage(cgImage: cropped, size: NSSize(width: cropped.width, height: cropped.height))
+        image.isTemplate = true
+        return image
+    }
+}
+
+// MARK: - Reading the two sources
+
+enum ClaudeUsage {
+    static var tool: String? {
+        let home = NSHomeDirectory()
+        return ["\(home)/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude", "\(home)/.claude/local/claude"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    // The running question, so that quitting can end it.
+    private static let lock = NSLock()
+    private static var running: pid_t = 0
+    private static func mark(_ pid: pid_t) { lock.lock(); running = pid; lock.unlock() }
+    static func cancel() {
+        lock.lock()
+        defer { lock.unlock() }
+        if running > 0 { kill(running, SIGKILL) }
+        running = 0
+    }
+
+    // `/usage` is answered by the tool itself: no model is called. No hooks, servers or saved session.
+    static func read() -> Usage? {
+        guard let tool else { return nil }
+        var environment = ProcessInfo.processInfo.environment
+        // An app started at login gets a bare PATH; a script version of the tool needs to find its interpreter.
+        environment["PATH"] = "\(URL(fileURLWithPath: tool).deletingLastPathComponent().path):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        // Gives up on time even if a child of the tool keeps the pipe open.
+        let answer = runCommand(tool, ["-p", "/usage", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""],
+                                timeout: 30, environment: environment, directory: FileManager.default.temporaryDirectory, started: mark)
+        mark(0)
+        return answer.data.flatMap { parse(String(decoding: $0, as: UTF8.self)) }
+    }
+
+    // "Current session: 29% used · resets Dec 7 at 5:59pm (Europe/Riga)"
+    static func parse(_ text: String, now: Date = Date()) -> Usage? {
+        var usage = Usage()
+        for line in text.split(separator: "\n").map(String.init) {
+            let isSession = line.hasPrefix("Current session:"), isWeek = line.hasPrefix("Current week (all models):")
+            guard isSession || isWeek,
+                  let match = line.firstMatch(of: #/([0-9]+(?:\.[0-9]+)?)% used(?:.*?resets (.+?)(?: \(([^)]+)\))?$)?/#),
+                  let used = Double(match.1) else { continue }
+            let zone = match.3.flatMap { TimeZone(identifier: String($0)) } ?? .current
+            let limit = Limit(used: min(100, used), resets: match.2.flatMap { date(String($0), zone: zone, now: now) })
+            if isSession { usage.session = limit } else { usage.week = limit }
+        }
+        return usage.session == nil && usage.week == nil ? nil : usage
+    }
+
+    // The reset time is written without a year, and without a date or minutes when those go without saying.
+    static func date(_ text: String, zone: TimeZone, now: Date) -> Date? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = zone
+        let cleaned = text.replacingOccurrences(of: " at ", with: " ").replacingOccurrences(of: ",", with: "")
+        let year = calendar.component(.year, from: now)
+        for time in ["h:mma", "ha"] {
+            // With a date: of the three possible years the one nearest to now, so New Year is crossed either way.
+            formatter.dateFormat = "yyyy MMM d \(time)"
+            let dated = [year - 1, year, year + 1].compactMap { formatter.date(from: "\($0) \(cleaned)") }
+            if let nearest = dated.min(by: { abs($0.timeIntervalSince(now)) < abs($1.timeIntervalSince(now)) }) { return nearest }
+            // A time alone: yesterday's if it has only just passed, otherwise the next one to come.
+            formatter.dateFormat = "yyyy-MM-dd \(time)"
+            let timed = [-1, 0, 1].compactMap { offset -> Date? in
+                guard let day = calendar.date(byAdding: .day, value: offset, to: now) else { return nil }
+                let parts = calendar.dateComponents([.year, .month, .day], from: day)
+                return formatter.date(from: String(format: "%04d-%02d-%02d ", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0) + cleaned)
+            }
+            if let next = timed.first(where: { $0 > now.addingTimeInterval(-3600) }) { return next }
+        }
+        return nil
+    }
+}
+
+enum CodexUsage {
+    static var sessions: URL { URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".codex/sessions") }
+
+    // The latest record among the most recently written sessions.
+    static func read(from root: URL = sessions) -> Usage? {
+        let files = FileManager.default
+        func newest(_ folder: URL) -> [URL] {
+            ((try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+                .sorted { $0.lastPathComponent > $1.lastPathComponent }
+        }
+        // Sessions are filed by year/month/day; a session still in use may sit a few days back.
+        var found: [URL] = [], days = 0
+        search: for year in newest(root) {
+            for month in newest(year) {
+                for day in newest(month) {
+                    found += newest(day).filter { $0.pathExtension == "jsonl" }
+                    days += 1
+                    if days >= 10 { break search }
+                }
+            }
+        }
+        func written(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+        var best: (time: String, usage: Usage)?
+        for file in found.map({ ($0, written($0)) }).sorted(by: { $0.1 > $1.1 }).prefix(8).map(\.0) {
+            if let record = latest(in: file), best.map({ record.time > $0.time }) != false { best = record }
+        }
+        return best?.usage
+    }
+
+    // The records are near the end; sessions grow to tens of megabytes.
+    static func latest(in file: URL, tail: Int = 1_048_576) -> (time: String, usage: Usage)? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        try? handle.seek(toOffset: size > UInt64(tail) ? size - UInt64(tail) : 0)
+        guard let data = try? handle.readToEnd() else { return nil }
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n").reversed() where line.contains("\"rate_limits\"") {
+            if let record = parse(Data(line.utf8)) { return record }
+        }
+        return nil
+    }
+
+    static func parse(_ line: Data) -> (time: String, usage: Usage)? {
+        guard let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let time = root["timestamp"] as? String,
+              let limits = (root["payload"] as? [String: Any])?["rate_limits"] as? [String: Any],
+              (limits["limit_id"] as? String ?? "codex") == "codex" else { return nil }
+        func limit(_ key: String) -> Limit? {
+            guard let window = limits[key] as? [String: Any], let used = (window["used_percent"] as? NSNumber)?.doubleValue else { return nil }
+            let resets = (window["resets_at"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
+            return Limit(used: min(100, max(0, used)), resets: resets)
+        }
+        let usage = Usage(session: limit("primary"), week: limit("secondary"))
+        return usage.session == nil && usage.week == nil ? nil : (time, usage)
+    }
+}
+
+// MARK: - Keeping them current
+
+// Reads only while the extra is on: Codex's file every minute, Claude's tool every five, as it starts a program.
+@MainActor final class AILimits: ObservableObject {
+    static let shared = AILimits()
+    @Published private(set) var usage: [AIService: Usage] = [:]
+    var onChange: (() -> Void)?
+    private var timer: Timer?
+    private var lastClaude: Date?
+    private var reading = false
+    private let queue = DispatchQueue(label: "io.github.sergeokuznec.sergeostat.ailimits", qos: .utility)
+
+    // Called at launch and whenever the setting changes.
+    func apply() {
+        guard Extra.aiLimits.isOn else {
+            timer?.invalidate()
+            timer = nil
+            lastClaude = nil
+            if !usage.isEmpty { usage = [:]; onChange?() }
+            return
+        }
+        guard timer == nil else { return }
+        let next = Timer(timeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
+        next.tolerance = 5
+        RunLoop.main.add(next, forMode: .common)
+        timer = next
+        refresh()
+    }
+
+    func refresh() {
+        guard Extra.aiLimits.isOn, !reading, CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return }
+        reading = true
+        let askClaude = lastClaude.map { Date().timeIntervalSince($0) >= 290 } != false
+        if askClaude { lastClaude = Date() }
+        queue.async { [weak self] in
+            let codex = CodexUsage.read()
+            let claude = askClaude ? ClaudeUsage.read() : nil
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.take(claude: claude, askedClaude: askClaude, codex: codex) }
+            }
+        }
+    }
+
+    private func take(claude: Usage?, askedClaude: Bool, codex: Usage?) {
+        reading = false
+        guard Extra.aiLimits.isOn else { return }
+        var next = usage
+        // A failed question leaves a dash, not figures that may be long out of date.
+        if askedClaude { next[.claude] = claude }
+        next[.codex] = codex
+        next = next.mapValues { Usage(session: $0.session?.now(), week: $0.week?.now()) }
+        guard next != usage else { return }
+        usage = next
+        onChange?()
+    }
+}
+
+// MARK: - Views
+
+// The logo inside a ring that fills as the 5 hour limit is used; a full circle means it is used up.
+struct UsageRing: View {
+    let service: AIService
+    let used: Double?
+    var size: CGFloat = 28
+    var body: some View {
+        let line = max(1.5, size * 0.08)
+        ZStack {
+            Circle().stroke(Color.primary.opacity(0.15), lineWidth: line)
+            Circle().trim(from: 0, to: CGFloat((used ?? 0) / 100))
+                .stroke(Color.primary.opacity(0.85), style: StrokeStyle(lineWidth: line, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            logo.frame(width: size * 0.54, height: size * 0.54).opacity(used == nil ? 0.35 : 0.85)
+        }
+        .padding(line / 2)
+        .frame(width: size, height: size)
+        .accessibilityElement()
+        .accessibilityLabel("\(service.title) 5 hour limit \(used.map { "\(Int($0.rounded()))% used" } ?? "unknown")")
+    }
+    @ViewBuilder private var logo: some View {
+        if let mark = service.mark {
+            Image(nsImage: mark).renderingMode(.template).resizable().interpolation(.high).scaledToFit()
+        } else {
+            Text(String(service.title.prefix(1))).font(.system(size: size * 0.4, weight: .semibold))
+        }
+    }
+}
+
+// One service in the panel: the ring with the 5 hour reset beside it, the week as a short bar below with its reset.
+struct UsageCard: View {
+    let service: AIService
+    let usage: Usage?
+    let ink: Color
+
+    private func clock(_ date: Date?) -> String { date.map { $0.formatted(date: .omitted, time: .shortened) } ?? "" }
+    private func day(_ date: Date?) -> String { date.map { $0.formatted(.dateTime.day().month(.abbreviated).hour().minute()) } ?? "" }
+
+    var body: some View {
+        let session = usage?.session, week = usage?.week
+        VStack(spacing: 5) {
+            HStack(spacing: 7) {
+                UsageRing(service: service, used: session?.used)
+                Text(usage == nil ? "—" : clock(session?.resets)).font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(ink)
+            }
+            .help("\(service.title), 5 hour limit" + (session.map { ": \(Int($0.used.rounded()))% used" } ?? ""))
+            HStack(spacing: 6) {
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.15))
+                    Capsule().fill(Color.primary.opacity(0.85)).frame(width: 62 * CGFloat((week?.used ?? 0) / 100))
+                }
+                .frame(width: 62, height: 5)
+                Text(week.map { "\(Int($0.used.rounded()))%" } ?? "—").font(.system(size: 10)).monospacedDigit().foregroundStyle(ink)
+            }
+            .help("\(service.title), weekly limit")
+            Text(day(week?.resets)).font(.system(size: 9)).foregroundStyle(muted).frame(height: 11)
+        }
+        .frame(width: 106)
+    }
+}
+
+// Both services side by side.
+struct UsageRow: View {
+    @ObservedObject private var limits = AILimits.shared
+    let ink: Color
+    var body: some View {
+        HStack(alignment: .top, spacing: 28) {
+            ForEach(AIService.allCases) { UsageCard(service: $0, usage: limits.usage[$0], ink: ink) }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}

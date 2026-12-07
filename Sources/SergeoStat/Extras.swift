@@ -6,6 +6,7 @@ import IOKit.pwr_mgt
 // A reading that is off is not collected.
 enum Extra: String {
     case temperature = "showTemperature", network = "showNetwork", devices = "showDevices", busiest = "showBusiest"
+    case aiLimits = "showAILimits", aiLimitsInBar = "showAILimitsInBar"
     var isOn: Bool { UserDefaults.standard.object(forKey: rawValue) as? Bool ?? (self == .devices) }
     func toggle() { UserDefaults.standard.set(!isOn, forKey: rawValue) }
 }
