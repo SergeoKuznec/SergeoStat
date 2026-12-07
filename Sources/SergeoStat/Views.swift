@@ -161,6 +161,10 @@ struct CompactView: View {
     var timerText: String? = nil
     var awake = false
     var showDevices = false
+    // A sign left of CPU that opens one chosen folder.
+    var hasFolder = false
+    // For VoiceOver, which cannot click a spot on the bar.
+    var openFolder: () -> Void = {}
     // Height of the panel's shoulders beside the bar while it is attached.
     var joinLift: CGFloat = 0
 
@@ -211,6 +215,16 @@ struct CompactView: View {
     private var networkWidth: CGFloat { Self.textWidth("↓999K ↑999K") }
     private var timerWidth: CGFloat { max(Self.textWidth(timerText ?? ""), Self.textWidth("00:00")) }
     private static let iconWidth: CGFloat = 13
+    private var folderWidth: CGFloat { hasFolder ? Self.iconWidth + 8 : 0 }
+    private var leftWidth: CGFloat { folderWidth + cpuWidth + 8 + gpuWidth + (temperatureText == nil ? 0 : 8 + temperatureWidth) }
+    private var folderSign: some View { Image(systemName: "folder.fill").font(.system(size: 11)).frame(width: Self.iconWidth).opacity(0.75) }
+    // How far from the bar's left edge a click means the folder; 0 without one.
+    var folderZone: CGFloat {
+        guard hasFolder else { return 0 }
+        // On a notched screen the left readings sit centred in their ear. A puffed up bar pushes them right.
+        let start = swell.width + (notchWidth > 0 ? flare + (earWidth - leftWidth) / 2 : flare + 12)
+        return start + Self.iconWidth + 4
+    }
     // Width of the right-hand extras with the gaps before them.
     private var tailWidth: CGFloat {
         var widths: [CGFloat] = []
@@ -234,7 +248,7 @@ struct CompactView: View {
         if lowDevice { icon("battery.25percent") }
     }
     private var spoken: String {
-        var parts = ""
+        var parts = hasFolder ? ", folder shortcut" : ""
         if let temperatureText { parts += ", chip \(temperatureText)" }
         if let timerText { parts += ", timer \(timerText)" }
         if awake { parts += ", kept awake" }
@@ -245,7 +259,7 @@ struct CompactView: View {
     // Both ears share one width so the bar stays centred on the notch, in line with the panel below.
     // The offender sits in the right ear, next to the shorter text, to keep that shared width small.
     var earWidth: CGFloat {
-        let left = cpuWidth + 8 + gpuWidth + (temperatureText == nil ? 0 : 8 + temperatureWidth)
+        let left = leftWidth
         let right = ramWidth + (powerText == nil ? 0 : 8 + powerWidth) + tailWidth + (offender.map { 4 + offenderWidth($0) } ?? 0)
         return 2 * Self.earPadding + max(left, right)
     }
@@ -258,6 +272,7 @@ struct CompactView: View {
         HStack(spacing: notchWidth > 0 ? 0 : 8) {
             if notchWidth > 0 {
                 HStack(spacing: 4) {
+                    if hasFolder { folderSign.padding(.trailing, 4) }
                     Text(cpuText).frame(width: cpuWidth)
                     Text(gpuText).frame(width: gpuWidth).padding(.leading, 4)
                     if let temperatureText { faint(temperatureText, temperatureWidth).padding(.leading, 4) }
@@ -272,6 +287,7 @@ struct CompactView: View {
                 }
                 .frame(width: earWidth)
             } else {
+                if hasFolder { folderSign }
                 Text(cpuText).frame(width: cpuWidth)
                 Text("·").foregroundStyle(muted)
                 // The temperature belongs to the chip's readings: next to GPU, as on a notched screen.
@@ -307,6 +323,7 @@ struct CompactView: View {
         .environment(\.colorScheme, barColor.isLight ? .light : .dark)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("CPU \(percent(sample.cpu)), GPU \(percent(sample.gpu)), RAM used \(ramUsage)\(powerText.map { ", power \($0)" } ?? "")\(spoken)")
+        .accessibilityActions { if hasFolder { Button("Open folder", action: openFolder) } }
     }
 }
 struct Sparkline: View {

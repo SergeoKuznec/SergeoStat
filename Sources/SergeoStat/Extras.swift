@@ -25,6 +25,17 @@ enum FolderShortcuts {
         next[slot] = path
         UserDefaults.standard.set(next, forKey: key)
     }
+    // The one place that also has a sign on the bar; nil when none or when it has no folder.
+    private static let barKey = "barFolder"
+    static var barSlot: Int? {
+        get {
+            guard let slot = UserDefaults.standard.object(forKey: barKey) as? Int, paths.indices.contains(slot), !paths[slot].isEmpty else { return nil }
+            return slot
+        }
+        set {
+            if let newValue { UserDefaults.standard.set(newValue, forKey: barKey) } else { UserDefaults.standard.removeObject(forKey: barKey) }
+        }
+    }
     // The name alone: looking the folder up on disk could make macOS ask for access to it.
     static func title(_ path: String) -> String { URL(fileURLWithPath: path).lastPathComponent }
 }

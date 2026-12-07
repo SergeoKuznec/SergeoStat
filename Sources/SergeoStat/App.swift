@@ -9,6 +9,8 @@ final class FloatingPanel: NSPanel {
 }
 final class TrackingView: NSView {
     var entered:(()->Void)?;var exited:(()->Void)?;var clicked:(()->Void)?;var menuProvider:(()->NSMenu)?
+    // Clicks left of `corner` have a meaning of their own.
+    var corner:CGFloat=0;var cornerClicked:(()->Void)?
     // Curved wings at the sides are decoration: hover and left clicks count only between them. The menu opens anywhere.
     var sideInset:CGFloat=0 { didSet { if sideInset != oldValue { updateTrackingAreas() } } }
     private var activeRect:NSRect { bounds.insetBy(dx:sideInset,dy:0) }
@@ -17,7 +19,7 @@ final class TrackingView: NSView {
     override func acceptsFirstMouse(for event:NSEvent?)->Bool { true }
     override func mouseEntered(with event:NSEvent) { entered?() }
     override func mouseExited(with event:NSEvent) { exited?() }
-    override func mouseDown(with event:NSEvent) { if sideInset == 0 || activeRect.contains(convert(event.locationInWindow,from:nil)) { clicked?() } }
+    override func mouseDown(with event:NSEvent) { let point=convert(event.locationInWindow,from:nil);guard sideInset == 0 || activeRect.contains(point) else { return };if point.x < corner { cornerClicked?() } else { clicked?() } }
     override func rightMouseDown(with event:NSEvent) { if let menu=menuProvider?() { NSMenu.popUpContextMenu(menu,with:event,for:self) } }
 }
 // Let AppKit route compact clicks to its tracking container.
@@ -89,6 +91,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         header.entered = { [weak self] in self?.enter() }
         header.exited = { [weak self] in self?.leave() }
         header.clicked = { [weak self] in self?.togglePin() }
+        header.cornerClicked = { [weak self] in if let slot = FolderShortcuts.barSlot { self?.openFolder?(slot) } }
         header.menuProvider = { [weak self] in self?.menuProvider?() ?? NSMenu() }
         compact.contentView = header
         let body = TrackingView()
@@ -151,6 +154,8 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         root.timerText = Countdown.shared.text
         root.awake = KeepAwake.shared.isOn
         root.showDevices = Extra.devices.isOn
+        root.hasFolder = FolderShortcuts.barSlot != nil
+        root.openFolder = { [weak header] in header?.cornerClicked?() }
         let host: DisplayHostingView<CompactView>
         if let existing = compactHost {
             host = existing
@@ -193,6 +198,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         }
         if host.frame.size != size { host.frame = NSRect(origin: .zero, size: size) }
         view.swell = swell
+        header.corner = view.folderZone
         glaze(&compactGlass, in: header, shape: view.outline, size: size, on: view.barColor.blurs(opacity: barOpacity), light: view.barColor.isLight, density: view.barColor.density(opacity: barOpacity))
         place(compact, NSRect(x: compactRest.minX - swell.width + shakeOffset, y: compactRest.maxY - size.height,
                               width: size.width, height: size.height))
@@ -820,6 +826,10 @@ private extension NSScreen {
             } else {
                 let place = NSMenuItem(title: "\(slot + 1). \(FolderShortcuts.title(path))", action: nil, keyEquivalent: "")
                 let actions = NSMenu()
+                let onBar = item("Show in bar", #selector(toggleBarFolder(_:)), slot)
+                onBar.state = FolderShortcuts.barSlot == slot ? .on : .off
+                actions.addItem(onBar)
+                actions.addItem(.separator())
                 actions.addItem(item("Change…", #selector(pickFolder(_:)), slot))
                 actions.addItem(item("Remove", #selector(removeFolder(_:)), slot))
                 place.submenu = actions
@@ -830,7 +840,16 @@ private extension NSScreen {
         return parent
     }
     @objc func pickFolder(_ item: NSMenuItem) { let slot = item.tag; later(0) { $0.chooseFolder(slot) } }
-    @objc func removeFolder(_ item: NSMenuItem) { FolderShortcuts.set("", at: item.tag); widgets.forEach { $0.refresh() } }
+    @objc func removeFolder(_ item: NSMenuItem) {
+        // A removed folder leaves the bar too, and a later one in this place does not appear there by itself.
+        if FolderShortcuts.barSlot == item.tag { FolderShortcuts.barSlot = nil }
+        FolderShortcuts.set("", at: item.tag)
+        widgets.forEach { $0.refresh() }
+    }
+    @objc func toggleBarFolder(_ item: NSMenuItem) {
+        FolderShortcuts.barSlot = FolderShortcuts.barSlot == item.tag ? nil : item.tag
+        widgets.forEach { $0.refresh() }
+    }
 
     func menu()->NSMenu {
         let menu=NSMenu();let login=NSMenuItem(title:"Launch at login",action:#selector(toggleLogin),keyEquivalent:"");login.target=self;login.state=SMAppService.mainApp.status == .enabled ? .on:.off;menu.addItem(login)
