@@ -9,6 +9,26 @@ enum Extra: String {
     func toggle() { UserDefaults.standard.set(!isOn, forKey: rawValue) }
 }
 
+// MARK: - Folder shortcuts
+
+// Up to four folders one click away in the panel. An empty string is a free place.
+enum FolderShortcuts {
+    static let count = 4
+    private static let key = "folders"
+    static var paths: [String] {
+        let stored = UserDefaults.standard.stringArray(forKey: key) ?? []
+        return (0..<count).map { $0 < stored.count ? stored[$0] : "" }
+    }
+    static func set(_ path: String, at slot: Int) {
+        var next = paths
+        guard next.indices.contains(slot) else { return }
+        next[slot] = path
+        UserDefaults.standard.set(next, forKey: key)
+    }
+    // The name alone: looking the folder up on disk could make macOS ask for access to it.
+    static func title(_ path: String) -> String { URL(fileURLWithPath: path).lastPathComponent }
+}
+
 // MARK: - Batteries of wireless devices
 
 struct DeviceBattery: Codable, Equatable, Identifiable {

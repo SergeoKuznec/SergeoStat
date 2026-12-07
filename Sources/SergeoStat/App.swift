@@ -38,6 +38,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     var menuProvider: (() -> NSMenu)?
     var toggleLayout: (() -> Void)?
     var quitProcess: ((QuitTarget) -> Void)?
+    var openFolder: ((Int) -> Void)?
     // What the panel shows now, and the copy of its lists kept while the cursor rests on a row.
     private var shown: Sample?
     private var held: Sample?
@@ -349,10 +350,13 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         root.showTemperature = Extra.temperature.isOn
         root.showDevices = Extra.devices.isOn
         root.showBusiest = Extra.busiest.isOn
+        root.folders = FolderShortcuts.paths
         var view = root
         // Deferred: the dialog replaces the panel whose button is still handling the click.
         // A timer, not the main queue: a dialog run from a main-queue block would stall every update behind it.
         view.quit = { [weak self] target in Timer.scheduledTimer(withTimeInterval: 0, repeats: false) { _ in MainActor.assumeIsolated { self?.quitProcess?(target) } } }
+        // Deferred like quitting: choosing a folder opens a dialog over the panel.
+        view.openFolder = { [weak self] slot in Timer.scheduledTimer(withTimeInterval: 0, repeats: false) { _ in MainActor.assumeIsolated { self?.openFolder?(slot) } } }
         view.hold = { [weak self] row, inside in self?.holdLists(row, inside) }
         let host: FirstMouseHostingView<ExpandedView>
         if let existing = expandedHost {
@@ -704,6 +708,7 @@ private extension NSScreen {
             widget.menuProvider = { [weak self] in self?.menu() ?? NSMenu() }
             widget.toggleLayout = { [weak self] in self?.setLayout(PanelLayout.current == .wide ? .vertical : .wide) }
             widget.quitProcess = { [weak self] in self?.confirmQuit($0) }
+            widget.openFolder = { [weak self] in self?.openFolder($0) }
             if pinnedDisplays.contains(screen.displayID) { widget.restorePin() }
             return widget
         }
@@ -743,6 +748,10 @@ private extension NSScreen {
 
     // The panels sit above ordinary windows, so they fold away while a dialog is up. true: the action was chosen.
     private func ask(_ title: String, _ text: String, _ action: String?) -> Bool {
+        folded { run(title, text, action) }
+    }
+
+    private func folded<T>(_ dialog: () -> T) -> T {
         confirming = true
         let pinned = widgets.filter(\.pinned)
         widgets.forEach { $0.fold() }
@@ -750,6 +759,10 @@ private extension NSScreen {
             confirming = false
             pinned.filter { widget in widgets.contains { $0 === widget } }.forEach { $0.restorePin() }
         }
+        return dialog()
+    }
+
+    private func run(_ title: String, _ text: String, _ action: String?) -> Bool {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = text
@@ -764,6 +777,60 @@ private extension NSScreen {
         NSApp.activate()
         return alert.runModal() == .alertFirstButtonReturn && action != nil
     }
+
+    func openFolder(_ slot: Int) {
+        let paths = FolderShortcuts.paths
+        guard !confirming, paths.indices.contains(slot) else { return }
+        guard !paths[slot].isEmpty else { return chooseFolder(slot) }
+        if NSWorkspace.shared.open(URL(fileURLWithPath: paths[slot], isDirectory: true)) {
+            // The panel floats above windows and would cover the one just opened. A pinned one stays.
+            widgets.filter { !$0.pinned }.forEach { $0.fold() }
+        } else if ask("Could not open “\(FolderShortcuts.title(paths[slot]))”", "It may have been moved, renamed or deleted.\n\(paths[slot])", "Choose Another") {
+            chooseFolder(slot)
+        }
+    }
+
+    func chooseFolder(_ slot: Int) {
+        guard !confirming else { return }
+        folded {
+            let dialog = NSOpenPanel()
+            dialog.canChooseDirectories = true
+            dialog.canChooseFiles = false
+            dialog.canCreateDirectories = true
+            dialog.message = "Folder for place \(slot + 1) in the SergeoStat panel"
+            dialog.prompt = "Choose"
+            NSApp.activate()
+            if dialog.runModal() == .OK, let url = dialog.url { FolderShortcuts.set(url.path, at: slot) }
+        }
+        widgets.forEach { $0.refresh() }
+    }
+
+    private func folderMenu() -> NSMenuItem {
+        let parent = NSMenuItem(title: "Folder shortcuts", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        func item(_ title: String, _ action: Selector, _ slot: Int) -> NSMenuItem {
+            let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            entry.target = self
+            entry.tag = slot
+            return entry
+        }
+        for (slot, path) in FolderShortcuts.paths.enumerated() {
+            if path.isEmpty {
+                submenu.addItem(item("\(slot + 1). Choose folder…", #selector(pickFolder(_:)), slot))
+            } else {
+                let place = NSMenuItem(title: "\(slot + 1). \(FolderShortcuts.title(path))", action: nil, keyEquivalent: "")
+                let actions = NSMenu()
+                actions.addItem(item("Change…", #selector(pickFolder(_:)), slot))
+                actions.addItem(item("Remove", #selector(removeFolder(_:)), slot))
+                place.submenu = actions
+                submenu.addItem(place)
+            }
+        }
+        parent.submenu = submenu
+        return parent
+    }
+    @objc func pickFolder(_ item: NSMenuItem) { let slot = item.tag; later(0) { $0.chooseFolder(slot) } }
+    @objc func removeFolder(_ item: NSMenuItem) { FolderShortcuts.set("", at: item.tag); widgets.forEach { $0.refresh() } }
 
     func menu()->NSMenu {
         let menu=NSMenu();let login=NSMenuItem(title:"Launch at login",action:#selector(toggleLogin),keyEquivalent:"");login.target=self;login.state=SMAppService.mainApp.status == .enabled ? .on:.off;menu.addItem(login)
@@ -815,6 +882,7 @@ private extension NSScreen {
         }
         awake.submenu = awakeMenu
         submenu.addItem(awake)
+        submenu.addItem(folderMenu())
         submenu.addItem(.separator())
         let readings: [(String, Extra)] = [("Chip temperature", .temperature), ("Network speed in bar", .network),
                                            ("Device batteries", .devices), ("Busiest apps in the last hour", .busiest)]

@@ -340,6 +340,10 @@ struct ExpandedView: View {
     var showTemperature = false
     var showDevices = false
     var showBusiest = false
+    // Four places, empty ones included; shown once any of them has a folder.
+    var folders: [String] = []
+    var openFolder: (Int) -> Void = { _ in }
+    private var hasFolders: Bool { folders.contains { !$0.isEmpty } }
     var quit: ((QuitTarget) -> Void)? = nil
     var hold: (UUID, Bool) -> Void = { _, _ in }
     static func width(neck: CGFloat?, wide: Bool) -> CGFloat { wide ? wideWidth : max(verticalWidth, neck ?? 0) }
@@ -372,6 +376,7 @@ struct ExpandedView: View {
         separator
         memory
         memoryStats
+        if hasFolders { separator;folderGrid }
         separator
         processError
         ramList
@@ -390,7 +395,7 @@ struct ExpandedView: View {
         VStack(alignment:.leading,spacing:12) {
             processError
             HStack(alignment:.top,spacing:0) {
-                column { ramChart;ramList;separator;memory;memoryStats }
+                column { ramChart;ramList;separator;memory;memoryStats;if hasFolders { separator;folderGrid } }
                 columnSeparator
                 column { cpuChart;cpuList;separator;cores;loadUptime;if showBusiest { separator;busiest } }
                 columnSeparator
@@ -441,6 +446,29 @@ struct ExpandedView: View {
     private var networkDisk:some View { VStack(alignment:.leading,spacing:9) { HStack { detail("Network ↓ / ↑","\(rate(sample.received)) / \(rate(sample.sent))");Spacer();detail("Disk · free / total","\(bytes(sample.diskFree)) / \(bytes(sample.diskTotal))") };SpeedTestRow(ink:ink) } }
     private var loadUptime:some View { HStack { detail("Load average",sample.load.map { String(format:"%.2f",$0) }.joined(separator:" · "));Spacer();detail("Uptime",uptime(sample.uptime)) } }
     private var power:some View { HStack { if let battery=sample.battery { detail(sample.power=="AC power" ? "Battery · AC power":"Battery","\(battery)%") } else { Text("Power: no battery").font(.system(size:10)).foregroundStyle(muted) };if let input=sample.powerIn { Spacer();detail("From charger",watts(input)+(sample.adapterWatts.map { " of \($0) W" } ?? "")) };if let use=sample.powerUse { Spacer();detail("Mac uses",watts(use)) };Spacer();Text(sample.date,style:.time).font(.system(size:10,design:.monospaced)).foregroundStyle(muted) } }
+    private var folderGrid: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            label("FOLDERS")
+            ForEach([0, 2], id: \.self) { first in
+                HStack(spacing: 6) { folderButton(first); folderButton(first + 1) }
+            }
+        }
+    }
+    private func folderButton(_ slot: Int) -> some View {
+        let path = folders.indices.contains(slot) ? folders[slot] : ""
+        return Button { openFolder(slot) } label: {
+            Text(path.isEmpty ? "+ Add folder" : FolderShortcuts.title(path))
+                .font(.system(size: 11, weight: path.isEmpty ? .regular : .medium))
+                .foregroundStyle(path.isEmpty ? muted : ink)
+                .lineLimit(1).truncationMode(.middle)
+                .padding(.horizontal, 9)
+                .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(path.isEmpty ? 0.04 : 0.09)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(path.isEmpty ? "Choose a folder for this place" : path)
+    }
     private var devices: some View {
         VStack(alignment: .leading, spacing: 5) {
             label("DEVICE BATTERIES")
