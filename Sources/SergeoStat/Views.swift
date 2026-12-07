@@ -156,6 +156,11 @@ struct CompactView: View {
     var showOffender = false
     var alerts = true
     var showPower = false
+    var showTemperature = false
+    var showNetwork = false
+    var timerText: String? = nil
+    var awake = false
+    var showDevices = false
     // Height of the panel's shoulders beside the bar while it is attached.
     var joinLift: CGFloat = 0
 
@@ -198,11 +203,50 @@ struct CompactView: View {
     private var powerWidth: CGFloat { max(Self.textWidth(powerText ?? ""), Self.textWidth("100 W")) }
     private func offenderWidth(_ process: ProcessSample) -> CGFloat { min(Self.offenderLimit, Self.textWidth(process.name)) }
 
+    // Extras stay behind the main readings: after them, smaller and fainter. Widths are fixed against jitter.
+    private var temperatureText: String? { showTemperature ? sample.temperature.map { "\(Int($0.rounded()))°" } : nil }
+    private var networkText: String? { showNetwork ? "↓\(shortRate(sample.received)) ↑\(shortRate(sample.sent))" : nil }
+    private var lowDevice: Bool { showDevices && sample.devices.contains { $0.isLow } }
+    private var temperatureWidth: CGFloat { Self.textWidth("100°") }
+    private var networkWidth: CGFloat { Self.textWidth("↓999K ↑999K") }
+    private var timerWidth: CGFloat { max(Self.textWidth(timerText ?? ""), Self.textWidth("00:00")) }
+    private static let iconWidth: CGFloat = 13
+    // Width of the right-hand extras with the gaps before them.
+    private var tailWidth: CGFloat {
+        var widths: [CGFloat] = []
+        if networkText != nil { widths.append(networkWidth) }
+        if timerText != nil { widths.append(timerWidth) }
+        if awake { widths.append(Self.iconWidth) }
+        if lowDevice { widths.append(Self.iconWidth) }
+        return widths.reduce(0) { $0 + 8 + $1 }
+    }
+    private func faint(_ text: String, _ width: CGFloat) -> some View {
+        Text(text).font(.system(size: 10, design: .monospaced)).frame(width: width).opacity(0.65)
+    }
+    private func icon(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 9)).frame(width: Self.iconWidth).opacity(0.65)
+    }
+    @ViewBuilder private var tail: some View {
+        if let networkText { faint(networkText, networkWidth) }
+        // The countdown is being watched: full strength.
+        if let timerText { Text(timerText).frame(width: timerWidth) }
+        if awake { icon("cup.and.saucer.fill") }
+        if lowDevice { icon("battery.25percent") }
+    }
+    private var spoken: String {
+        var parts = ""
+        if let temperatureText { parts += ", chip \(temperatureText)" }
+        if let timerText { parts += ", timer \(timerText)" }
+        if awake { parts += ", kept awake" }
+        if lowDevice { parts += ", a device battery is low" }
+        return parts
+    }
+
     // Both ears share one width so the bar stays centred on the notch, in line with the panel below.
     // The offender sits in the right ear, next to the shorter text, to keep that shared width small.
     var earWidth: CGFloat {
-        let left = cpuWidth + 8 + gpuWidth
-        let right = ramWidth + (powerText == nil ? 0 : 8 + powerWidth) + (offender.map { 4 + offenderWidth($0) } ?? 0)
+        let left = cpuWidth + 8 + gpuWidth + (temperatureText == nil ? 0 : 8 + temperatureWidth)
+        let right = ramWidth + (powerText == nil ? 0 : 8 + powerWidth) + tailWidth + (offender.map { 4 + offenderWidth($0) } ?? 0)
         return 2 * Self.earPadding + max(left, right)
     }
 
@@ -216,12 +260,14 @@ struct CompactView: View {
                 HStack(spacing: 4) {
                     Text(cpuText).frame(width: cpuWidth)
                     Text(gpuText).frame(width: gpuWidth).padding(.leading, 4)
+                    if let temperatureText { faint(temperatureText, temperatureWidth).padding(.leading, 4) }
                 }
                 .frame(width: earWidth)
                 Color.clear.frame(width: notchWidth)
                 HStack(spacing: 4) {
                     Text(ramText).frame(width: ramWidth)
                     if let powerText { Text(powerText).frame(width: powerWidth).padding(.leading, 4) }
+                    tail.padding(.leading, 4)
                     if let offender { offenderText(offender) }
                 }
                 .frame(width: earWidth)
@@ -235,6 +281,10 @@ struct CompactView: View {
                     Text("·").foregroundStyle(muted)
                     Text(powerText).frame(width: powerWidth)
                 }
+                // A thin line keeps the extras apart from the main readings.
+                if temperatureText != nil || tailWidth > 0 { Rectangle().fill(Color.primary.opacity(0.22)).frame(width: 1, height: 10) }
+                if let temperatureText { faint(temperatureText, temperatureWidth) }
+                tail
                 if let offender { offenderText(offender) }
             }
         }
@@ -253,7 +303,7 @@ struct CompactView: View {
         }
         .environment(\.colorScheme, barColor.isLight ? .light : .dark)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("CPU \(percent(sample.cpu)), GPU \(percent(sample.gpu)), RAM used \(ramUsage)\(powerText.map { ", power \($0)" } ?? "")")
+        .accessibilityLabel("CPU \(percent(sample.cpu)), GPU \(percent(sample.gpu)), RAM used \(ramUsage)\(powerText.map { ", power \($0)" } ?? "")\(spoken)")
     }
 }
 struct Sparkline: View {
@@ -284,6 +334,9 @@ struct ExpandedView: View {
     private var opacity: Double { barOpacity ?? barColor.defaultOpacity }
     var textColor = TextColor.white
     var alerts = true
+    var showTemperature = false
+    var showDevices = false
+    var showBusiest = false
     var quit: ((QuitTarget) -> Void)? = nil
     var hold: (UUID, Bool) -> Void = { _, _ in }
     static func width(neck: CGFloat?, wide: Bool) -> CGFloat { wide ? wideWidth : max(verticalWidth, neck ?? 0) }
@@ -326,6 +379,8 @@ struct ExpandedView: View {
         networkDisk
         loadUptime
         power
+        if showDevices { separator;devices }
+        if showBusiest { separator;busiest }
     }
     // One column per resource: chart and top list stay level across the columns, details go below.
     private var wideContent:some View {
@@ -334,9 +389,9 @@ struct ExpandedView: View {
             HStack(alignment:.top,spacing:0) {
                 column { ramChart;ramList;separator;memory;memoryStats }
                 columnSeparator
-                column { cpuChart;cpuList;separator;cores;loadUptime }
+                column { cpuChart;cpuList;separator;cores;loadUptime;if showBusiest { separator;busiest } }
                 columnSeparator
-                column { gpuChart;gpuList;separator;networkDisk;power }
+                column { gpuChart;gpuList;separator;networkDisk;power;if showDevices { separator;devices } }
             }.fixedSize(horizontal:false,vertical:true)
             HStack(spacing:12) { hint;Spacer();Text("History · 2 minutes").font(.system(size:9)).foregroundStyle(muted);controls }
         }
@@ -367,7 +422,7 @@ struct ExpandedView: View {
         GeometryReader { g in HStack(spacing:1) { ramPart(sample.apps,g.size.width,chartBlue);ramPart(sample.wired,g.size.width,chartViolet);ramPart(sample.compressed,g.size.width,chartGreen);ramPart(sample.free,g.size.width,Color.primary.opacity(0.15)) } }.frame(height:5).clipShape(Capsule())
         HStack { memoryDetail("Apps",sample.apps);Spacer();memoryDetail("Wired",sample.wired);Spacer();memoryDetail("Compressed",sample.compressed);Spacer();memoryDetail("Free",sample.free) }
     }
-    private var memoryStats:some View { HStack { detail("Swap",bytes(sample.swap));Spacer();detail("Pressure",sample.pressureName);Spacer();detail("Thermal",sample.thermalName,statusColor(alerts ? sample.alert : 0,normal:ink)) } }
+    private var memoryStats:some View { HStack { detail("Swap",bytes(sample.swap));Spacer();detail("Pressure",sample.pressureName);Spacer();detail("Thermal",sample.thermalName+(showTemperature ? sample.temperature.map { " · \(Int($0.rounded()))°C" } ?? "":""),statusColor(alerts ? sample.alert : 0,normal:ink)) } }
     @ViewBuilder private var processError:some View { if let error=sample.processError { Text(error).font(.system(size:10)).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true) } }
     private var ramList:some View { processList("TOP BY RAM","RAM") { ForEach(topMemory) { p in processRow(p.name,p.pid,(p.memoryApproximate ? "≈":"")+bytes(p.memory)) } } }
     private var cpuList:some View { processList("TOP BY CPU","CPU") { ForEach(topCPU) { p in processRow(p.name,p.pid,percent(p.cpu)) } } }
@@ -383,6 +438,45 @@ struct ExpandedView: View {
     private var networkDisk:some View { VStack(alignment:.leading,spacing:9) { HStack { detail("Network ↓ / ↑","\(rate(sample.received)) / \(rate(sample.sent))");Spacer();detail("Disk · free / total","\(bytes(sample.diskFree)) / \(bytes(sample.diskTotal))") };SpeedTestRow(ink:ink) } }
     private var loadUptime:some View { HStack { detail("Load average",sample.load.map { String(format:"%.2f",$0) }.joined(separator:" · "));Spacer();detail("Uptime",uptime(sample.uptime)) } }
     private var power:some View { HStack { if let battery=sample.battery { detail(sample.power=="AC power" ? "Battery · AC power":"Battery","\(battery)%") } else { Text("Power: no battery").font(.system(size:10)).foregroundStyle(muted) };if let input=sample.powerIn { Spacer();detail("From charger",watts(input)+(sample.adapterWatts.map { " of \($0) W" } ?? "")) };if let use=sample.powerUse { Spacer();detail("Mac uses",watts(use)) };Spacer();Text(sample.date,style:.time).font(.system(size:10,design:.monospaced)).foregroundStyle(muted) } }
+    private var devices: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            label("DEVICE BATTERIES")
+            if sample.devices.isEmpty { placeholder("no device reports its charge") }
+            ForEach(sample.devices) { device in
+                HStack {
+                    Text(device.name).lineLimit(1)
+                    Spacer()
+                    Text(device.text).monospacedDigit().foregroundStyle(device.isLow ? statusColor(2, normal: ink) : ink)
+                }
+                .font(.system(size: 11))
+            }
+        }
+    }
+    // The time actually watched: shorter than an hour after a start, a sleep or a pause.
+    private var busiest: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                label(sample.busiestSpan >= 3540 ? "BUSIEST · LAST HOUR" : "BUSIEST · LAST \(max(1, Int(sample.busiestSpan / 60))) MIN")
+                Spacer()
+                Text("AVG CPU").frame(width: 56, alignment: .trailing)
+                Text("PEAK RAM").frame(width: 64, alignment: .trailing)
+            }
+            .font(.system(size: 9)).foregroundStyle(muted).padding(.bottom, 3)
+            VStack(alignment: .leading, spacing: 0) {
+                if sample.busiest.isEmpty { placeholder("collecting…") }
+                ForEach(sample.busiest) { app in
+                    HStack(spacing: 8) {
+                        Text(app.name).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Text(app.cpu < 1 ? "<1%" : percent(app.cpu)).frame(width: 56, alignment: .trailing)
+                        Text(bytes(app.memory)).frame(width: 64, alignment: .trailing)
+                    }
+                    .font(.system(size: 11)).monospacedDigit().frame(height: Self.rowHeight)
+                }
+            }
+            .frame(minHeight: 5 * Self.rowHeight, alignment: .top)
+        }
+    }
     private func chart(_ name:String,_ value:String,_ values:[Double?],_ color:Color) -> some View { VStack(alignment:.leading,spacing:5) { HStack { Text(name).font(.system(size:10,weight:.medium)).foregroundStyle(muted);Spacer();Text(value).font(.system(size:17,weight:.medium,design:.rounded)).monospacedDigit() };Sparkline(values:values,color:color) }.frame(maxWidth:.infinity) }
     // The rows keep the height of a full list, so the panel does not jump while a list fills up.
     private func processList<Rows:View>(_ title:String,_ column:String,@ViewBuilder rows:()->Rows) -> some View {
@@ -407,5 +501,12 @@ struct ExpandedView: View {
     private func detail(_ name:String,_ value:String,_ color:Color? = nil) -> some View { VStack(alignment:.leading,spacing:3) { Text(name).font(.system(size:9)).foregroundStyle(muted);Text(value).font(.system(size:11)).foregroundStyle(color ?? ink).monospacedDigit() } }
 }
 func watts(_ v:Double) -> String { String(format:v<9.95 ? "%.1f W":"%.0f W",v) }
+// Short form for the bar, in bytes per second.
+func shortRate(_ v:Double) -> String {
+    let kilo = v / 1024
+    if kilo < 999.5 { return String(format: "%.0fK", kilo) }
+    let mega = kilo / 1024
+    return String(format: mega < 9.95 ? "%.1fM" : "%.0fM", mega)
+}
 func rate(_ v:Double) -> String { v >= 1_048_576 ? String(format:"%.1f MB/s",v/1_048_576):String(format:"%.0f KB/s",v/1024) }
 func uptime(_ v:Double) -> String { let h=Int(v)/3600;return h>=24 ? "\(h/24) d \(h%24) h":"\(h) h \(Int(v)/60%60) min" }

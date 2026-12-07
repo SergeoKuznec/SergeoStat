@@ -24,6 +24,8 @@ struct Sample: Codable {
     var pressure = 0; var thermal = 0; var received = 0.0; var sent = 0.0; var diskFree: UInt64 = 0; var diskTotal: UInt64 = 0; var load: [Double] = []; var uptime = 0.0; var battery: Int?; var power: String?; var powerIn: Double?; var powerUse: Double?; var adapterWatts: Int?; var processes: [ProcessSample] = []; var processesAt: Date?; var processError:String?; var alert = 0
     var used: UInt64 = 0
     var topGPU: [GPUProcessSample] = []; var gpuState = GPUState.measuring
+    // Filled only while the matching extra is on.
+    var temperature: Double?; var devices: [DeviceBattery] = []; var busiest: [BusyApp] = []; var busiestSpan = 0.0
     var thermalName: String { ["Normal", "Fair", "Serious", "Critical"][min(max(thermal, 0), 3)] }
     var pressureName: String { pressure == 4 ? "Critical" : pressure == 2 ? "Elevated" : pressure == 1 ? "Normal" : "Unavailable" }
 }
@@ -386,6 +388,9 @@ final class Monitor: ObservableObject, @unchecked Sendable {
     private var cached: [ProcessSample] = []
     private var cachedAt: Date?
     private var latest = Sample()
+    private var devices: [DeviceBattery] = []
+    private var lastDevices: TimeInterval?
+    private var loadLog = LoadLog()
 
     func start() {
         refresh()
@@ -441,13 +446,18 @@ final class Monitor: ObservableObject, @unchecked Sendable {
         _ = collector.collect()
         _ = collector.processes()
         cached = []
+        loadLog.interrupt()
+        lastDevices = nil
         lastProcesses = ProcessInfo.processInfo.systemUptime
     }
 
     // An expansion refreshes only the process lists; totals follow the timer.
     private func tick(expanded: Bool, justExpanded: Bool) -> (sample: Sample, totals: Bool)? {
         let totals = !justExpanded
-        if totals { latest = collector.collect() }
+        if totals {
+            latest = collector.collect()
+            if Extra.temperature.isOn { let value = ns_temperature(); latest.temperature = value > 0 ? value : nil }
+        }
         let now = ProcessInfo.processInfo.systemUptime
         let interval = (expanded || (latest.alert > 0 && !Alerts.muted && OffenderName.isShown)) ? 2.9 : 9.5
         let listProcesses = justExpanded || now - lastProcesses >= interval
@@ -456,12 +466,25 @@ final class Monitor: ObservableObject, @unchecked Sendable {
             cachedAt = Date()
             cached = collector.processes(allowTopMemory: expanded)
             lastProcesses = now
+            if Extra.busiest.isOn { loadLog.add(cached, now: Date().timeIntervalSince1970) }
         }
+        // Forgotten as soon as it is turned off, not at the next list.
+        if !Extra.busiest.isOn { loadLog = LoadLog() }
         guard totals || listProcesses else { return nil }
         latest.processes = cached
         latest.processesAt = cachedAt
         latest.processError = collector.processError
         collector.gpuSampler.apply(to: &latest)
+        if Extra.devices.isOn {
+            // Charge moves slowly, and the Bluetooth report starts a tool.
+            if lastDevices.map({ now - $0 >= 60 }) != false { lastDevices = now; devices = DeviceBatteries.read() }
+        } else {
+            lastDevices = nil
+            devices = []
+        }
+        latest.devices = devices
+        latest.busiest = Extra.busiest.isOn ? loadLog.top(5) : []
+        latest.busiestSpan = loadLog.covered
         return (latest, totals)
     }
 

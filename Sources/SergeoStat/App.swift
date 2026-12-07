@@ -129,6 +129,12 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         }
     }
 
+    // The countdown moves every second; the panel does not need to.
+    func tickBar() {
+        guard !subscriptions.isEmpty else { return }
+        updateCompact()
+    }
+
     // The main screen option keeps the built-in display solid black, to match its notch, whatever is chosen.
     private var keptBlack: Bool { MainScreenBlack.isOn && CGDisplayIsBuiltin(screen.displayID) != 0 }
     private var barColor: BarColor { keptBlack ? .black : .current }
@@ -139,6 +145,11 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
                                barColor: barColor, textColor: TextColor.current, showOffender: OffenderName.isShown,
                                alerts: !Alerts.muted, showPower: PowerReading.isShown)
         root.barOpacity = barOpacity
+        root.showTemperature = Extra.temperature.isOn
+        root.showNetwork = Extra.network.isOn
+        root.timerText = Countdown.shared.text
+        root.awake = KeepAwake.shared.isOn
+        root.showDevices = Extra.devices.isOn
         let host: DisplayHostingView<CompactView>
         if let existing = compactHost {
             host = existing
@@ -335,6 +346,9 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
                                 // Deferred: switching replaces the view whose button is still handling the click.
                                 toggleLayout: { [weak self] in DispatchQueue.main.async { self?.toggleLayout?() } })
         root.barOpacity = barOpacity
+        root.showTemperature = Extra.temperature.isOn
+        root.showDevices = Extra.devices.isOn
+        root.showBusiest = Extra.busiest.isOn
         var view = root
         // Deferred: the dialog replaces the panel whose button is still handling the click.
         // A timer, not the main queue: a dialog run from a main-queue block would stall every update behind it.
@@ -376,6 +390,8 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     func enter() {
         guard NSApp.modalWindow == nil else { return }
         endBurst()
+        // Reaching for the bar means "Time!" has been seen.
+        Countdown.shared.acknowledge()
         releaseHold()
         leaveWork?.cancel()
         hoverWork?.cancel()
@@ -527,6 +543,7 @@ private extension NSScreen {
     func applicationDidFinishLaunching(_ notification: Notification) {
         monitor.start()
         rebuild()
+        startExtras()
         // An open panel already shows the result.
         SpeedTest.shared.onFinish = { [weak self] in
             guard let self, !self.widgets.contains(where: \.isExpanded) else { return }
@@ -544,6 +561,34 @@ private extension NSScreen {
     }
 
     private var updateTimer: Timer?
+    private var lowDevices: Set<String> = []
+    private var extras: AnyCancellable?
+
+    private func startExtras() {
+        Countdown.shared.onTick = { [weak self] in self?.widgets.forEach { $0.tickBar() } }
+        Countdown.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
+        Countdown.shared.onFinish = { [weak self] in
+            // A timer that ends while the bar is hidden brings it back.
+            self?.unhide()
+            self?.wobble(times: 3)
+        }
+        KeepAwake.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
+        // One wobble when a device's battery runs low, not again until it has been charged or reconnected.
+        extras = monitor.$sample.sink { [weak self] sample in
+            guard let self else { return }
+            let low = Set(sample.devices.filter(\.isLow).map(\.name))
+            let fresh = !low.subtracting(self.lowDevices).isEmpty
+            self.lowDevices = low
+            // After the bars have taken this sample.
+            if fresh { self.later(0.3) { $0.wobble(times: 1) } }
+        }
+    }
+
+    private func wobble(times: Int) {
+        widgets.forEach { $0.nudge() }
+        if times > 1 { later(1.2) { $0.wobble(times: times - 1) } }
+    }
+
     private var available: Update?
     private var checking = false
     // A click that arrives during a check of its own accord still gets an answer.
@@ -737,12 +782,59 @@ private extension NSScreen {
         if BarColor.current.isLight && !MainScreenBlack.isOn { textItem.submenu=nil }
         menu.addItem(textItem)
         let power=NSMenuItem(title:"Power use in bar (watts)",action:#selector(togglePower),keyEquivalent:"");power.target=self;power.state=PowerReading.isShown ? .on:.off;menu.addItem(power)
+        menu.addItem(extrasMenu())
         let muted=NSMenuItem(title:"No alerts",action:#selector(toggleAlerts),keyEquivalent:"");muted.target=self;muted.state=Alerts.muted ? .on:.off;menu.addItem(muted)
         // Greyed out while alerts are off: there is no warning to name a process in.
         let offender=NSMenuItem(title:"Process name in bar on warnings",action:Alerts.muted ? nil:#selector(toggleOffender),keyEquivalent:"");offender.target=self;offender.state=OffenderName.isShown ? .on:.off;menu.addItem(offender)
         let update=NSMenuItem(title:installing ? "Updating…" : available.map { "Update to \($0.version)…" } ?? "Check for updates",action:installing ? nil:#selector(updateNow),keyEquivalent:"");update.target=self;menu.addItem(update)
         let automatic=NSMenuItem(title:"Check for updates automatically",action:#selector(toggleUpdateCheck),keyEquivalent:"");automatic.target=self;automatic.state=Updater.checksAutomatically ? .on:.off;menu.addItem(automatic)
         let hide=NSMenuItem(title:"Hide for 1 hour",action:#selector(hideHour),keyEquivalent:"");hide.target=self;menu.addItem(hide);menu.addItem(.separator());let quit=NSMenuItem(title:"Quit",action:#selector(quit),keyEquivalent:"q");quit.target=self;menu.addItem(quit);return menu
+    }
+    private func extrasMenu() -> NSMenuItem {
+        let parent = NSMenuItem(title: "Extras", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        func item(_ title: String, _ action: Selector?, on: Bool = false, value: Int = 0, in menu: NSMenu) {
+            let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            entry.target = self
+            entry.state = on ? .on : .off
+            entry.tag = value
+            menu.addItem(entry)
+        }
+        let timer = NSMenuItem(title: Countdown.shared.ends == nil ? "Timer" : "Timer (\(Countdown.shared.text ?? ""))", action: nil, keyEquivalent: "")
+        let timerMenu = NSMenu()
+        for minutes in Countdown.choices { item("\(minutes) minutes", #selector(startTimer(_:)), value: minutes, in: timerMenu) }
+        timerMenu.addItem(.separator())
+        item("Stop timer", Countdown.shared.text == nil ? nil : #selector(stopTimer), in: timerMenu)
+        timer.submenu = timerMenu
+        submenu.addItem(timer)
+        let awake = NSMenuItem(title: "Keep Mac awake", action: nil, keyEquivalent: "")
+        awake.state = KeepAwake.shared.isOn ? .on : .off
+        let awakeMenu = NSMenu()
+        for (title, mode) in [("Off", KeepAwake.Mode.off), ("For 1 hour", .hour), ("Until I turn it off", .untilOff)] {
+            item(title, #selector(keepAwake(_:)), on: KeepAwake.shared.mode == mode, value: mode.rawValue, in: awakeMenu)
+        }
+        awake.submenu = awakeMenu
+        submenu.addItem(awake)
+        submenu.addItem(.separator())
+        let readings: [(String, Extra)] = [("Chip temperature", .temperature), ("Network speed in bar", .network),
+                                           ("Device batteries", .devices), ("Busiest apps in the last hour", .busiest)]
+        for (title, extra) in readings {
+            let entry = NSMenuItem(title: title, action: #selector(toggleExtra(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.state = extra.isOn ? .on : .off
+            entry.representedObject = extra.rawValue
+            submenu.addItem(entry)
+        }
+        parent.submenu = submenu
+        return parent
+    }
+    @objc func startTimer(_ item: NSMenuItem) { Countdown.shared.start(seconds: TimeInterval(item.tag * 60)) }
+    @objc func stopTimer() { Countdown.shared.stop() }
+    @objc func keepAwake(_ item: NSMenuItem) { if let mode = KeepAwake.Mode(rawValue: item.tag) { KeepAwake.shared.set(mode) } }
+    @objc func toggleExtra(_ item: NSMenuItem) {
+        guard let extra = (item.representedObject as? String).flatMap(Extra.init) else { return }
+        extra.toggle()
+        widgets.forEach { $0.refresh() }
     }
     private func opacityMenu() -> NSMenuItem {
         let color=BarColor.current
@@ -769,16 +861,19 @@ private extension NSScreen {
     func setLayout(_ layout:PanelLayout) { PanelLayout.current=layout;widgets.forEach { $0.applyLayout() } }
     @objc func toggleLogin() { do { if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register();if SMAppService.mainApp.status == .requiresApproval { showError("Allow it in System Settings → General → Login Items.") } } } catch { showError(error.localizedDescription) } }
     func showError(_ text:String) { let alert=NSAlert();alert.messageText="Launch at login";alert.informativeText=text;NSApp.activate();alert.runModal() }
+    private func unhide() {
+        guard restoreTimer != nil else { return }
+        restoreTimer?.invalidate()
+        restoreTimer = nil
+        monitor.setPaused(.hidden, false)
+        rebuild()
+    }
     @objc func hideHour() {
         closeWidgets()
         monitor.setPaused(.hidden, true)
         restoreTimer?.invalidate()
         restoreTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: false) { [weak self] _ in
-            Task { @MainActor in
-                self?.restoreTimer = nil
-                self?.monitor.setPaused(.hidden, false)
-                self?.rebuild()
-            }
+            Task { @MainActor in self?.unhide() }
         }
     }
     @objc func quit() { NSApp.terminate(nil) }
@@ -791,5 +886,6 @@ private extension NSScreen {
         restoreTimer?.invalidate()
         updateTimer?.invalidate()
         SpeedTest.shared.cancel()
+        KeepAwake.shared.set(.off)
     }
 }

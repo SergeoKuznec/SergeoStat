@@ -7,3 +7,5 @@ NSMemory ns_memory(void);
 uint64_t ns_footprint(int pid);
 typedef struct { char name[16]; uint64_t received, sent; } NSInterface;
 int ns_network(NSInterface *interfaces, int capacity);
+// Hottest die sensor of the chip in °C; 0 when the Mac reports none.
+double ns_temperature(void);

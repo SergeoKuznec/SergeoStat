@@ -10,6 +10,9 @@
 #include <net/route.h>
 #include <stdlib.h>
 #include <string.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/hidsystem/IOHIDEventSystemClient.h>
+#include <IOKit/hidsystem/IOHIDServiceClient.h>
 int ns_cpu(NSCore *cores, int capacity) {
     natural_t count = 0; processor_info_array_t info; mach_msg_type_number_t size = 0;
     if (host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &count, &info, &size) != KERN_SUCCESS) return 0;
@@ -53,4 +56,42 @@ int ns_network(NSInterface *interfaces, int capacity) {
             };p+=header->ifm_msglen;
         }
     };free(buffer);return n;
+}
+
+// Apple publishes no API for the chip's sensors: these HID event calls are exported by IOKit but not declared.
+typedef struct __IOHIDEvent *NSHIDEvent;
+extern IOHIDEventSystemClientRef IOHIDEventSystemClientCreate(CFAllocatorRef);
+extern int IOHIDEventSystemClientSetMatching(IOHIDEventSystemClientRef, CFDictionaryRef);
+extern NSHIDEvent IOHIDServiceClientCopyEvent(IOHIDServiceClientRef, int64_t, int32_t, int64_t);
+extern double IOHIDEventGetFloatValue(NSHIDEvent, int32_t);
+
+double ns_temperature(void) {
+    // Kept between calls; only the collector queue comes here.
+    static IOHIDEventSystemClientRef client;
+    static CFArrayRef sensors;
+    if (!sensors) {
+        int page = 0xff00, usage = 5;
+        CFNumberRef pageNumber = CFNumberCreate(NULL, kCFNumberIntType, &page), usageNumber = CFNumberCreate(NULL, kCFNumberIntType, &usage);
+        const void *keys[] = { CFSTR("PrimaryUsagePage"), CFSTR("PrimaryUsage") }, *values[] = { pageNumber, usageNumber };
+        CFDictionaryRef matching = CFDictionaryCreate(NULL, keys, values, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if (!client) client = IOHIDEventSystemClientCreate(NULL);
+        if (client) { IOHIDEventSystemClientSetMatching(client, matching); sensors = IOHIDEventSystemClientCopyServices(client); }
+        CFRelease(matching); CFRelease(pageNumber); CFRelease(usageNumber);
+        if (!sensors) return 0;
+    }
+    double hottest = 0;
+    for (CFIndex i = 0; i < CFArrayGetCount(sensors); i++) {
+        IOHIDServiceClientRef sensor = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(sensors, i);
+        CFTypeRef name = IOHIDServiceClientCopyProperty(sensor, CFSTR("Product"));
+        // "PMU tdie…" are the chip itself; the rest are the battery, the storage and unused channels.
+        int die = name && CFGetTypeID(name) == CFStringGetTypeID() && CFStringFind(name, CFSTR("tdie"), 0).location != kCFNotFound;
+        if (name) CFRelease(name);
+        if (!die) continue;
+        NSHIDEvent event = IOHIDServiceClientCopyEvent(sensor, 15, 0, 0);
+        if (!event) continue;
+        double value = IOHIDEventGetFloatValue(event, 15 << 16);
+        CFRelease(event);
+        if (value > hottest && value < 150) hottest = value;
+    }
+    return hottest;
 }
