@@ -408,7 +408,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     }
 
     // Long enough that a cursor passing by on its way to a browser's tabs opens nothing; a click opens at once.
-    static let hoverDelay: TimeInterval = 2
+    static let hoverDelay: TimeInterval = 1
 
     func enter() {
         guard NSApp.modalWindow == nil else { return }
