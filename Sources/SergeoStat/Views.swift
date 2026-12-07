@@ -167,6 +167,8 @@ struct CompactView: View {
     var rings: [(service: AIService, used: Double?)] = []
     // For VoiceOver, which cannot click a spot on the bar.
     var openFolder: () -> Void = {}
+    // For VoiceOver, which cannot hover: opens the panel pinned, so that it stays, or closes it.
+    var togglePanel: () -> Void = {}
     // Height of the panel's shoulders beside the bar while it is attached.
     var joinLift: CGFloat = 0
 
@@ -333,7 +335,7 @@ struct CompactView: View {
         .environment(\.colorScheme, barColor.isLight ? .light : .dark)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("CPU \(percent(sample.cpu)), GPU \(percent(sample.gpu)), RAM used \(ramUsage)\(powerText.map { ", power \($0)" } ?? "")\(spoken)")
-        .accessibilityActions { if hasFolder { Button("Open folder", action: openFolder) } }
+        .accessibilityActions { Button("Open or close panel", action: togglePanel);if hasFolder { Button("Open folder", action: openFolder) } }
     }
 }
 struct Sparkline: View {
@@ -346,8 +348,9 @@ struct Sparkline: View {
     }
 }
 // How long the pointer rests on the bar before the panel opens; a click opens it at once whatever is chosen.
+// A stored choice is its name here, so the names stay as they are.
 enum HoverDelay: String, CaseIterable {
-    case none, one, two
+    case none, half, one, two
     private static let key = "hoverDelay"
     static var current: HoverDelay {
         get { UserDefaults.standard.string(forKey: key).flatMap(HoverDelay.init) ?? .one }
@@ -356,6 +359,7 @@ enum HoverDelay: String, CaseIterable {
     var title: String {
         switch self {
         case .none: return "Immediately"
+        case .half: return "After 0.5 seconds"
         case .one: return "After 1 second"
         case .two: return "After 2 seconds"
         }
@@ -364,6 +368,7 @@ enum HoverDelay: String, CaseIterable {
     var seconds: TimeInterval {
         switch self {
         case .none: return 0.15
+        case .half: return 0.5
         case .one: return 1
         case .two: return 2
         }

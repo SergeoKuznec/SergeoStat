@@ -17,7 +17,7 @@ A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RA
 ## Features
 
 - Compact bar on every display: `CPU %`, `GPU %`, `RAM used/total`. Without a notch it is a small pill at the top centre.
-- Rest the pointer on the bar for a second to expand (so that passing by opens nothing), or click to open and pin it at once. The wait is yours to choose in the menu: *Open panel on hover* → immediately, after 1 second (the default) or after 2 seconds. The panel flows out from under the bar and sits level with the bar's lower edge, as one piece with it, with a light shadow around the panel so its edge shows on a white background. Two-minute CPU/GPU/RAM history, per-core load, memory breakdown, swap, memory pressure, thermal state, network, free and total disk space, load average, uptime, battery charge, and watts: what the charger delivers (with its rating) and what the Mac uses.
+- Rest the pointer on the bar for a second to expand (so that passing by opens nothing), or click to open at once. The wait is yours to choose in the menu: *Open panel on hover* → immediately, after 0.5, 1 (the default) or 2 seconds. The panel closes half a second after the pointer leaves it; the pin in the panel keeps it open. The panel flows out from under the bar and sits level with the bar's lower edge, as one piece with it, with a light shadow around the panel so its edge shows on a white background. Two-minute CPU/GPU/RAM history, per-core load, memory breakdown, swap, memory pressure, thermal state, network, free and total disk space, load average, uptime, battery charge, and watts: what the charger delivers (with its rating) and what the Mac uses.
 - Top 5 processes by RAM, CPU and GPU. Click a row to open Activity Monitor. Point at a row and click the cross to close that process, after a confirmation (the lists stand still while the cursor is on a row); if it is still running a few seconds later, you are offered to force it. The cross is not offered for processes of other users, `WindowServer`, `loginwindow`, `launchd`, `kernel_task` or SergeoStat itself.
 - Vertical and wide panel layouts.
 - Two bar styles (right-click → *Bar style*): standard, or flared with curved wings flowing into the screen edge.
@@ -27,7 +27,7 @@ A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RA
 - Speed check under the network readings: *Check speed* measures download and upload with macOS's `networkQuality` and shows the last result with its time. If the panel is closed when the check ends, the bar wobbles once. Download is measured first and shows at once, then upload; each takes about 15 seconds. It transfers a lot of data (more on a faster line), so avoid it on a metered connection.
 - Optional watts the Mac is using, next to RAM in the bar (right-click → *Power use in bar (watts)*). Off by default; it widens the bar a little. Not shown on Macs that report no power figure, such as desktops without a battery.
 - Extras (right-click → *Extras*), all off until you choose them, except *Device batteries*. In the bar they come after the main readings, smaller and fainter.
-  - *AI limits*: how much of your Claude, Codex and Kimi subscription limits is used, in the panel and, if you like, on the bar. A ring around each logo, in the colour of the text, fills up over the 5 hour window (full circle = used up, reddening from 90% to a wine red at 100%, when the logo is struck through until the limit is back), with the percentage used and the time it resets beside it; the short bar below is the week (for Kimi the month, or the week if that is closer to running out). Claude's figures come from your installed `claude` tool (`/usage`, no model call, asked every five minutes), Codex's from the records Codex keeps on this Mac, so they are as fresh as your last use of Codex here (older records that Codex has compressed are read only if `zstd` is installed, for example with Homebrew). Kimi's come from your installed Kimi Code tool, asked every ten minutes: its local server is started for about two seconds (reachable from this Mac only, about 400 MB of memory while it runs), asked and stopped. If there are several copies of `claude`, each is tried. If Claude gives no figures, its card says why (for example *not signed in* or *update Claude Code*). Only what your Mac has is shown: Claude needs the Claude Code command line tool (the desktop app alone is not enough), Codex its own records, Kimi the Kimi Code tool. SergeoStat reads no account keys or passwords.
+  - *AI limits*: how much of your Claude, Codex and Kimi subscription limits is used, in the panel and, if you like, on the bar. A ring around each logo, in the colour of the text, fills up over the 5 hour window (full circle = used up, reddening from 90% to a wine red at 100%, when the logo is struck through until the limit is back), with the percentage used and the time it resets beside it; the short bar below is the week (for Kimi the month, or the week if that is closer to running out). Claude's figures come from your installed `claude` tool (`/usage`, no model call, asked every five minutes), Codex's from the records Codex keeps on this Mac, so they are as fresh as your last use of Codex here (older records that Codex has compressed are read only if `zstd` is installed, for example with Homebrew). Kimi's come from your installed Kimi Code tool, asked every ten minutes: its local server is started for about two seconds (reachable from this Mac only, about 400 MB of memory while it runs), asked and stopped. If there are several copies of `claude`, each is tried. If Claude gives no figures, its card says why (for example *not signed in* or *update Claude Code*). Only what your Mac has is shown: Claude needs the Claude Code command line tool (the desktop app alone is not enough), Codex its own records, Kimi the Kimi Code tool. SergeoStat reads no account keys or passwords. [Setting up and what the card messages mean](#ai-limits-what-each-mac-needs).
   - *Folder shortcuts*: up to four folders in the panel, under the RAM details. Choose them in the menu or with *+ Add folder* in the panel; a click opens the folder in Finder. One of them can also sit on the bar: *Show in bar* puts a folder sign left of CPU.
   - *Timer*: 5, 15, 25, 45 or 60 minutes, counting down in the bar. At the end the bar wobbles three times and says *Time!* until you point at it (or for five minutes). It makes no sound.
   - *Keep Mac awake*: for an hour or until you turn it off, with a cup in the bar. It holds off idle sleep of the Mac and the display; closing the lid still sleeps. Quitting SergeoStat ends it.
@@ -40,6 +40,33 @@ A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RA
 - Warning colours under load. In a critical state (critical memory pressure, serious thermal state, or CPU above 85% on average) the bar wobbles and puffs up every few seconds. The wobble respects *Reduce motion*.
 - Updates: shortly after launch and every six hours the app asks GitHub for the latest release. A new one is announced once and stays in the right-click menu (*Update to …*); with your click the app downloads it, checks the project's signature, replaces itself and restarts. *Check for updates automatically* turns the checking off.
 - Native AppKit + SwiftUI, no third-party dependencies, no `sudo`. It connects to the network only for that update check and download (GitHub) and for a speed check you start yourself (Apple).
+
+## AI limits: what each Mac needs
+
+Turn it on with right-click → *Extras → AI limits → Show in panel*. SergeoStat shows only what the command line tools **on that Mac** can tell it, so every Mac needs its own setup, and the tools have to be **up to date**: an old version may not be able to report its limits at all. Signing in to a desktop app is not enough for Claude.
+
+| Service | What must be there | Sign in (in Terminal) | Update |
+|---|---|---|---|
+| Claude | Claude Code command line tool (`curl -fsSL https://claude.ai/install.sh \| bash`) | `claude auth login` | `claude update` |
+| Codex | Codex, used at least once on this Mac | `codex login` | `codex update` |
+| Kimi | Kimi Code command line tool | `kimi login` | `kimi upgrade` |
+
+A subscription is needed: an API key has no plan limits to show. Only services found on the Mac get a card.
+
+**When a card shows a dash**
+
+| Under the Claude card | What to do |
+|---|---|
+| *not signed in* | `claude auth login` |
+| *update Claude Code* | `claude update`, then check `claude --version`. If the number does not change, run the install command from the table above again. |
+| *no plan limits* | Claude Code is signed in with something other than a Claude subscription. |
+| *no figures* | Update Claude Code and try again. |
+
+For example, Claude Code 2.1.71 answers the limit question with `Unknown skill: usage`; 2.1.337 gives the figures. If you have more than one copy (`whence -a claude`), SergeoStat tries each of those in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and `~/.claude/local`.
+
+Codex figures are as fresh as your last use of Codex on this Mac. Records it has compressed (after about a week) are read only with `zstd` installed (`brew install zstd`).
+
+After a fix, Claude shows within five minutes and Kimi within ten; restarting SergeoStat asks at once, and so does turning *AI limits* off and on again (after any reading already under way).
 
 ## Requirements
 

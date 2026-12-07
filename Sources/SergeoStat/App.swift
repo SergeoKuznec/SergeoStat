@@ -91,7 +91,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         header = TrackingView()
         header.entered = { [weak self] in self?.enter() }
         header.exited = { [weak self] in self?.leave() }
-        header.clicked = { [weak self] in self?.togglePin() }
+        header.clicked = { [weak self] in self?.clickBar() }
         // Having chosen something else on the bar, the cursor resting there is no longer a wish for the panel.
         header.cornerClicked = { [weak self] in self?.hoverWork?.cancel();if let slot = FolderShortcuts.barSlot { self?.openFolder?(slot) } }
         header.menuOpening = { [weak self] in self?.hoverWork?.cancel() }
@@ -159,6 +159,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         root.showDevices = Extra.devices.isOn
         root.hasFolder = FolderShortcuts.barSlot != nil
         root.openFolder = { [weak header] in header?.cornerClicked?() }
+        root.togglePanel = { [weak self] in self?.togglePin() }
         if Extra.aiLimits.isOn && Extra.aiLimitsInBar.isOn {
             // Only services with figures: an empty ring would be a permanent blank on a Mac without that tool.
             root.rings = AIService.allCases.compactMap { service in
@@ -431,7 +432,20 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
             self.setExpanded(false)
         }
         leaveWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+        // Half a second of grace: a cursor that slips off the edge can come back.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    // A click on the bar opens at once, without waiting out the hover; it does not keep the panel open, that is
+    // what the pin in the panel is for. On a pinned panel it lets go of the pin.
+    func clickBar() {
+        guard NSApp.modalWindow == nil else { return }
+        if pinned { togglePin(); return }
+        releaseHold()
+        hoverWork?.cancel()
+        leaveWork?.cancel()
+        setExpanded(true)
+        updateExpanded()
     }
 
     func togglePin() {
