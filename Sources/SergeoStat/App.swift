@@ -524,6 +524,94 @@ private extension NSScreen {
         let workspace = NSWorkspace.shared.notificationCenter
         observe(workspace, NSWorkspace.screensDidSleepNotification) { $0.monitor.setPaused(.screensAsleep, true) }
         observe(workspace, NSWorkspace.screensDidWakeNotification) { $0.monitor.setPaused(.screensAsleep, false) }
+        // Shortly after launch, then a few times a day.
+        later(15) { $0.checkForUpdates(asked: false) }
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkForUpdates(asked: false) }
+        }
+    }
+
+    private var updateTimer: Timer?
+    private var available: Update?
+    private var checking = false
+    // A click that arrives during a check of its own accord still gets an answer.
+    private var answerOwed = false
+    private var installing = false
+
+    // A timer, not the main queue: a dialog run from a main-queue block would stall every update behind it.
+    private func later(_ delay: TimeInterval, _ action: @escaping @MainActor (AppDelegate) -> Void) {
+        Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { action(self) } }
+        }
+    }
+
+    // `asked`: from the menu, so the outcome is always told. On its own it speaks only of a version not announced yet.
+    func checkForUpdates(asked: Bool) {
+        guard asked || Updater.checksAutomatically, !installing, Updater.currentVersion != nil else { return }
+        if asked { answerOwed = true }
+        guard !checking else { return }
+        checking = true
+        Task { @MainActor in
+            do {
+                let update = try await Updater.latest()
+                checking = false
+                let asked = answerOwed
+                answerOwed = false
+                available = update
+                if let update {
+                    if asked || Updater.announced != update.version { later(0) { $0.offer(update, asked: asked) } }
+                } else if asked {
+                    later(0) { $0.tell("SergeoStat is up to date", "Version \(Updater.currentVersion ?? "") is the latest release.") }
+                }
+            } catch {
+                checking = false
+                let asked = answerOwed
+                answerOwed = false
+                // Without a connection the next check will try again; only a click deserves an error.
+                if asked { later(0) { $0.tell("Could not check for updates", error.localizedDescription) } }
+            }
+        }
+    }
+
+    private func tell(_ title: String, _ text: String) {
+        guard !confirming else { return }
+        _ = ask(title, text, nil)
+    }
+
+    private func offer(_ update: Update, asked: Bool) {
+        // Not over another dialog, and not while the bar is hidden: the menu or the next check offers it again.
+        guard !confirming, !installing, asked || restoreTimer == nil else { return }
+        Updater.announced = update.version
+        let text = "You have \(Updater.currentVersion ?? ""). SergeoStat downloads the new version from GitHub, checks its signature, replaces itself and starts again."
+        guard ask("SergeoStat \(update.version) is available", text, "Update") else { return }
+        install(update)
+    }
+
+    private func install(_ update: Update) {
+        installing = true
+        let bundle = Bundle.main.bundleURL
+        Task { @MainActor in
+            do {
+                try await Updater.install(update, over: bundle)
+                do {
+                    try Updater.openAfterQuit(bundle)
+                    NSApp.terminate(nil)
+                } catch {
+                    // The new version is already in place: only the restart is left to the user.
+                    available = nil
+                    installing = false
+                    later(0) { $0.tell("SergeoStat \(update.version) is installed", "Quit SergeoStat and open it again to use it.") }
+                }
+            } catch {
+                installing = false
+                later(0) { $0.offerDownload(error.localizedDescription) }
+            }
+        }
+    }
+
+    private func offerDownload(_ reason: String) {
+        guard !confirming, ask("Could not update", "\(reason)\n\nYou can download the new version by hand.", "Open GitHub") else { return }
+        NSWorkspace.shared.open(Updater.releasesPage)
     }
 
     private func observe(_ center: NotificationCenter, _ name: Notification.Name, _ action: @escaping @MainActor (AppDelegate) -> Void) {
@@ -640,6 +728,8 @@ private extension NSScreen {
         let muted=NSMenuItem(title:"No alerts",action:#selector(toggleAlerts),keyEquivalent:"");muted.target=self;muted.state=Alerts.muted ? .on:.off;menu.addItem(muted)
         // Greyed out while alerts are off: there is no warning to name a process in.
         let offender=NSMenuItem(title:"Process name in bar on warnings",action:Alerts.muted ? nil:#selector(toggleOffender),keyEquivalent:"");offender.target=self;offender.state=OffenderName.isShown ? .on:.off;menu.addItem(offender)
+        let update=NSMenuItem(title:installing ? "Updating…" : available.map { "Update to \($0.version)…" } ?? "Check for updates",action:installing ? nil:#selector(updateNow),keyEquivalent:"");update.target=self;menu.addItem(update)
+        let automatic=NSMenuItem(title:"Check for updates automatically",action:#selector(toggleUpdateCheck),keyEquivalent:"");automatic.target=self;automatic.state=Updater.checksAutomatically ? .on:.off;menu.addItem(automatic)
         let hide=NSMenuItem(title:"Hide for 1 hour",action:#selector(hideHour),keyEquivalent:"");hide.target=self;menu.addItem(hide);menu.addItem(.separator());let quit=NSMenuItem(title:"Quit",action:#selector(quit),keyEquivalent:"q");quit.target=self;menu.addItem(quit);return menu
     }
     private func opacityMenu() -> NSMenuItem {
@@ -680,10 +770,13 @@ private extension NSScreen {
         }
     }
     @objc func quit() { NSApp.terminate(nil) }
+    @objc func updateNow() { if let available { later(0) { $0.offer(available, asked: true) } } else { checkForUpdates(asked: true) } }
+    @objc func toggleUpdateCheck() { Updater.checksAutomatically.toggle();checkForUpdates(asked: false) }
     func applicationWillTerminate(_ notification: Notification) {
         rebuildWork?.cancel()
         closeWidgets()
         observers.forEach { $0.0.removeObserver($0.1) }
         restoreTimer?.invalidate()
+        updateTimer?.invalidate()
     }
 }

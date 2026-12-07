@@ -28,7 +28,8 @@ A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RA
 - Quiet by default (right-click → *No alerts*, on): the bar keeps its colours and never moves. Warning colours, the wobble and the process name below work only with *No alerts* turned off.
 - Optional name of the heaviest process next to RAM during a warning (right-click → *Process name in bar on warnings*). `WindowServer` and `kernel_task` are never named, since they cannot be quit. Off by default, because it widens the bar over menu bar icons.
 - Warning colours under load. In a critical state (critical memory pressure, serious thermal state, or CPU above 85% on average) the bar wobbles and puffs up every few seconds. The wobble respects *Reduce motion*.
-- Native AppKit + SwiftUI, no third-party dependencies, no network connections, no `sudo`.
+- Updates: shortly after launch and every six hours the app asks GitHub for the latest release. A new one is announced once and stays in the right-click menu (*Update to …*); with your click the app downloads it, checks the project's signature, replaces itself and restarts. *Check for updates automatically* turns the checking off.
+- Native AppKit + SwiftUI, no third-party dependencies, no `sudo`. The only network connection is that update check and download, from GitHub.
 
 ## Requirements
 
@@ -64,6 +65,17 @@ Developer flags of `build/SergeoStat.app/Contents/MacOS/SergeoStat`:
 | `--snapshot <dir>` | renders the UI with demo data to PNG files |
 | `--demo-shake` | runs the app with the critical-state wobble always on |
 | `--login-status`, `--enable-login` | check or enable launch at login |
+
+### Releasing
+
+Installed copies update themselves only from a release tagged `vX.Y` that carries both `SergeoStat-X.Y-arm64.zip` and its signature:
+
+```sh
+ditto -c -k --norsrc --noextattr --noacl --keepParent build/SergeoStat.app release/SergeoStat-X.Y-arm64.zip
+swift tools/release-sign.swift sign release/SergeoStat-X.Y-arm64.zip
+```
+
+The signing key lives in the maintainer's keychain. A fork needs its own key (`swift tools/release-sign.swift keygen`), put into `Updater.swift` together with the fork's repository address.
 
 ## Notes on the numbers
 
