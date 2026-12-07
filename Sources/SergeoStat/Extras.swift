@@ -2,10 +2,11 @@ import Foundation
 import IOKit
 import IOKit.pwr_mgt
 
-// Optional readings and tools, all off until chosen in the right-click menu. A reading that is off is not collected.
+// Optional readings and tools. A fresh install has only the device batteries on; the rest wait for the right-click menu.
+// A reading that is off is not collected.
 enum Extra: String {
     case temperature = "showTemperature", network = "showNetwork", devices = "showDevices", busiest = "showBusiest"
-    var isOn: Bool { UserDefaults.standard.bool(forKey: rawValue) }
+    var isOn: Bool { UserDefaults.standard.object(forKey: rawValue) as? Bool ?? (self == .devices) }
     func toggle() { UserDefaults.standard.set(!isOn, forKey: rawValue) }
 }
 

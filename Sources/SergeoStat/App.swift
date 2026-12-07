@@ -583,14 +583,14 @@ private extension NSScreen {
             self?.wobble(times: 3)
         }
         KeepAwake.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
-        // One wobble when a device's battery runs low, not again until it has been charged or reconnected.
+        // With alerts on, one wobble when a device's battery runs low, not again until it has been charged or reconnected.
         extras = monitor.$sample.sink { [weak self] sample in
             guard let self else { return }
             let low = Set(sample.devices.filter(\.isLow).map(\.name))
             let fresh = !low.subtracting(self.lowDevices).isEmpty
             self.lowDevices = low
             // After the bars have taken this sample.
-            if fresh { self.later(0.3) { $0.wobble(times: 1) } }
+            if fresh && !Alerts.muted { self.later(0.3) { $0.wobble(times: 1) } }
         }
     }
 
