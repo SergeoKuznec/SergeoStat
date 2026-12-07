@@ -1,30 +1,74 @@
 import SwiftUI
 import AppKit
 
-// Background of the bar and the panel. All dark, so the muted labels and charts stay readable on each.
-// Glass is a dark tint, like tinted glass, over a blur of whatever is behind the window.
+// Background of the bar and the panel. All dark except white glass, which turns the readings dark.
+// The glasses are a tint over a blur of whatever is behind the window; "edge" and "white" add GlassFinish.
 enum BarColor: String, CaseIterable {
-    case black, graphite, navy, blue, green, burgundy, purple, glass
+    case black, graphite, navy, blue, green, burgundy, purple, glass, glassEdge, glassWhite
     private static let key = "barColor"
     static var current: BarColor {
         get { UserDefaults.standard.string(forKey: key).flatMap(BarColor.init) ?? .black }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
     }
-    var title: String { rawValue.capitalized }
+    var title: String {
+        switch self {
+        case .glassEdge: "Glass edge"
+        case .glassWhite: "Glass white"
+        default: rawValue.capitalized
+        }
+    }
+    var isGlass: Bool { self == .glass || self == .glassEdge || self == .glassWhite }
+    var hasRim: Bool { self == .glassEdge || self == .glassWhite }
+    var isLight: Bool { self == .glassWhite }
     private var rgb: (Double, Double, Double) {
         switch self {
-        case .black, .glass: (0, 0, 0)
+        case .black, .glass, .glassEdge: (0, 0, 0)
         case .graphite: (0.17, 0.17, 0.18)
         case .navy: (0.05, 0.09, 0.20)
         case .blue: (0.04, 0.19, 0.37)
         case .green: (0.04, 0.21, 0.14)
         case .burgundy: (0.27, 0.05, 0.10)
         case .purple: (0.18, 0.09, 0.33)
+        case .glassWhite: (1, 1, 1)
         }
     }
-    var color: Color { Color(.sRGB, red: rgb.0, green: rgb.1, blue: rgb.2, opacity: self == .glass ? 0.6 : 1) }
-    // Menu sample; glass shows as a see-through dark gray.
-    var nsColor: NSColor { self == .glass ? NSColor(white: 0.25, alpha: 0.65) : NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1) }
+    private var opacity: Double {
+        switch self {
+        case .glass: 0.6
+        case .glassEdge: 0.45
+        case .glassWhite: 0.55
+        default: 1
+        }
+    }
+    var color: Color { Color(.sRGB, red: rgb.0, green: rgb.1, blue: rgb.2, opacity: opacity) }
+    // Menu sample; the glasses show see-through.
+    var nsColor: NSColor {
+        switch self {
+        case .glass: NSColor(white: 0.25, alpha: 0.65)
+        case .glassEdge: NSColor(white: 0.1, alpha: 0.75)
+        case .glassWhite: NSColor(white: 0.95, alpha: 0.75)
+        default: NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
+        }
+    }
+    // White glass needs dark readings, whatever text colour is chosen.
+    func ink(_ text: TextColor) -> Color { isLight ? Color(white: 0.08) : text.color }
+}
+
+// A colour with a darker twin for white glass; the views set the colour scheme to match their background.
+func adaptive(_ dark: (Double, Double, Double), _ light: (Double, Double, Double)) -> Color {
+    Color(nsColor: NSColor(name: nil) { appearance in
+        let value = appearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua ? light : dark
+        return NSColor(srgbRed: value.0, green: value.1, blue: value.2, alpha: 1)
+    })
+}
+
+// Keeps the Mac's own screen black, to match its notch, while other monitors take the chosen bar colour.
+enum MainScreenBlack {
+    private static let key = "mainScreenBlack"
+    static var isOn: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
 }
 
 // Colour of the readings. Yellow, orange, red and pink are left out: warnings use that range.
@@ -102,6 +146,9 @@ final class GlassView: NSVisualEffectView {
         appearance = NSAppearance(named: .vibrantDark)
     }
     required init?(coder: NSCoder) { nil }
+    var isLight = false {
+        didSet { if isLight != oldValue { appearance = NSAppearance(named: isLight ? .vibrantLight : .vibrantDark) } }
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     private var outline: CGPath?

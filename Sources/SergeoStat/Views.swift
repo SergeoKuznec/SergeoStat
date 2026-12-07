@@ -1,12 +1,19 @@
 import SwiftUI
 import AppKit
 
-let muted=Color(white:0.66)
+let muted=adaptive((0.66,0.66,0.66),(0.28,0.28,0.30))
+let chartBlue=adaptive((0.45,0.78,1),(0,0.38,0.75))
+let chartViolet=adaptive((0.7,0.61,1),(0.38,0.24,0.78))
+let chartGreen=adaptive((0.4,0.85,0.68),(0,0.46,0.32))
+// Grid lines, separators and tracks: light on dark backgrounds, dark on white glass.
+let hairline=Color.primary.opacity(0.09)
 // Warnings override the chosen text colour.
-func statusColor(_ level:Int, normal:Color) -> Color { level==2 ? Color(red:1,green:0.45,blue:0.40) : level==1 ? Color(red:1,green:0.72,blue:0.28) : normal }
+func statusColor(_ level:Int, normal:Color) -> Color { level==2 ? adaptive((1,0.45,0.40),(0.72,0.04,0.04)) : level==1 ? adaptive((1,0.72,0.28),(0.62,0.33,0)) : normal }
 struct NotchShape: Shape {
     var radius:CGFloat=12
-    func path(in r:CGRect) -> Path { var p=Path();p.move(to:CGPoint(x:0,y:0));p.addLine(to:CGPoint(x:r.maxX,y:0));p.addLine(to:CGPoint(x:r.maxX,y:r.maxY-radius));p.addQuadCurve(to:CGPoint(x:r.maxX-radius,y:r.maxY),control:CGPoint(x:r.maxX,y:r.maxY));p.addLine(to:CGPoint(x:radius,y:r.maxY));p.addQuadCurve(to:CGPoint(x:0,y:r.maxY-radius),control:CGPoint(x:0,y:r.maxY));p.closeSubpath();return p }
+    // Open outline for the glass rim: no line along the screen edge, nor along the bottom when the panel hangs there.
+    var rim=false
+    func path(in r:CGRect) -> Path { var p=Path();p.move(to:CGPoint(x:0,y:0));if rim { p.move(to:CGPoint(x:r.maxX,y:0)) } else { p.addLine(to:CGPoint(x:r.maxX,y:0)) };p.addLine(to:CGPoint(x:r.maxX,y:r.maxY-radius));p.addQuadCurve(to:CGPoint(x:r.maxX-radius,y:r.maxY),control:CGPoint(x:r.maxX,y:r.maxY));if rim && radius == 0 { p.move(to:CGPoint(x:radius,y:r.maxY)) } else { p.addLine(to:CGPoint(x:radius,y:r.maxY)) };p.addQuadCurve(to:CGPoint(x:0,y:r.maxY-radius),control:CGPoint(x:0,y:r.maxY));if rim { p.addLine(to:CGPoint(x:0,y:0)) } else { p.closeSubpath() };return p }
 }
 // Top corners flow outwards into the screen edge; the bottom corners stay rounded.
 struct FlaredShape: Shape {
@@ -14,29 +21,35 @@ struct FlaredShape: Shape {
     var radius: CGFloat = 14
     // With the panel open the wings run straight down into its sides.
     var attached = false
+    var rim = false
+    // Attached wings reach the body this far above the bottom, where the panel's shoulders take the edge over.
+    var drop: CGFloat = 0
     func path(in r: CGRect) -> Path {
         let w = r.maxX, h = r.maxY, corner = min(radius, h / 2)
         if attached {
             var p = Path()
             p.move(to: CGPoint(x: 0, y: 0))
-            p.addLine(to: CGPoint(x: w, y: 0))
-            p.addCurve(to: CGPoint(x: w - flare, y: h), control1: CGPoint(x: w - flare * 0.6, y: 0), control2: CGPoint(x: w - flare, y: h * 0.4))
-            p.addLine(to: CGPoint(x: flare, y: h))
-            p.addCurve(to: CGPoint(x: 0, y: 0), control1: CGPoint(x: flare, y: h * 0.4), control2: CGPoint(x: flare * 0.6, y: 0))
-            p.closeSubpath()
+            if rim { p.move(to: CGPoint(x: w, y: 0)) } else { p.addLine(to: CGPoint(x: w, y: 0)) }
+            let join = h - drop
+            p.addCurve(to: CGPoint(x: w - flare, y: join), control1: CGPoint(x: w - flare * 0.6, y: 0), control2: CGPoint(x: w - flare, y: join * 0.4))
+            p.addLine(to: CGPoint(x: w - flare, y: h))
+            if rim { p.move(to: CGPoint(x: flare, y: h)) } else { p.addLine(to: CGPoint(x: flare, y: h)) }
+            p.addLine(to: CGPoint(x: flare, y: join))
+            p.addCurve(to: CGPoint(x: 0, y: 0), control1: CGPoint(x: flare, y: join * 0.4), control2: CGPoint(x: flare * 0.6, y: 0))
+            if !rim { p.closeSubpath() }
             return p
         }
         // The wing meets the bottom corner at a slant; matching tangents keep the outline smooth.
         let end = h - corner, lean = (h * 0.7 - corner) / 2
         var p = Path()
         p.move(to: CGPoint(x: 0, y: 0))
-        p.addLine(to: CGPoint(x: w, y: 0))
+        if rim { p.move(to: CGPoint(x: w, y: 0)) } else { p.addLine(to: CGPoint(x: w, y: 0)) }
         p.addCurve(to: CGPoint(x: w - flare, y: end), control1: CGPoint(x: w - flare * 0.5, y: 0), control2: CGPoint(x: w - flare + lean, y: h * 0.3))
         p.addQuadCurve(to: CGPoint(x: w - flare - corner * 1.5, y: h), control: CGPoint(x: w - flare - corner * 0.5, y: h))
         p.addLine(to: CGPoint(x: flare + corner * 1.5, y: h))
         p.addQuadCurve(to: CGPoint(x: flare, y: end), control: CGPoint(x: flare + corner * 0.5, y: h))
         p.addCurve(to: CGPoint(x: 0, y: 0), control1: CGPoint(x: flare - lean, y: h * 0.3), control2: CGPoint(x: flare * 0.5, y: 0))
-        p.closeSubpath()
+        if !rim { p.closeSubpath() }
         return p
     }
 }
@@ -50,6 +63,8 @@ struct PanelShape: Shape {
     // The wide panel keeps the step out of the bar short.
     static let wideFillet: CGFloat = 8
     var fillet = PanelShape.fillet
+    // Open outline for the glass rim: nothing where the panel meets the bar.
+    var rim = false
     static func shoulder(width: CGFloat, neck: CGFloat?) -> CGFloat { neck.map { max(0, (width - $0) / 2) } ?? 0 }
     // Height of the shoulders: how far the panel's window reaches up alongside the bar. Whole points, so no seam shows.
     static func lift(width: CGFloat, neck: CGFloat?, fillet: CGFloat) -> CGFloat {
@@ -61,15 +76,19 @@ struct PanelShape: Shape {
         let f = Self.lift(width: w, neck: neck, fillet: fillet), top = min(Self.fillet, side - f)
         var p = Path()
         if side > 0.5 {
-            p.move(to: CGPoint(x: side, y: f))
-            p.addLine(to: CGPoint(x: w - side, y: f))
-            p.addLine(to: CGPoint(x: w - side, y: 0))
+            if rim {
+                p.move(to: CGPoint(x: w - side, y: 0))
+            } else {
+                p.move(to: CGPoint(x: side, y: f))
+                p.addLine(to: CGPoint(x: w - side, y: f))
+                p.addLine(to: CGPoint(x: w - side, y: 0))
+            }
             p.addQuadCurve(to: CGPoint(x: w - side + f, y: f), control: CGPoint(x: w - side, y: f))
             p.addLine(to: CGPoint(x: w - top, y: f))
             p.addQuadCurve(to: CGPoint(x: w, y: f + top), control: CGPoint(x: w, y: f))
         } else {
             p.move(to: CGPoint(x: 0, y: 0))
-            p.addLine(to: CGPoint(x: w, y: 0))
+            if rim { p.move(to: CGPoint(x: w, y: 0)) } else { p.addLine(to: CGPoint(x: w, y: 0)) }
         }
         p.addLine(to: CGPoint(x: w, y: h - radius))
         p.addQuadCurve(to: CGPoint(x: w - radius, y: h), control: CGPoint(x: w, y: h))
@@ -80,10 +99,36 @@ struct PanelShape: Shape {
             p.addQuadCurve(to: CGPoint(x: top, y: f), control: CGPoint(x: 0, y: f))
             p.addLine(to: CGPoint(x: side - f, y: f))
             p.addQuadCurve(to: CGPoint(x: side, y: 0), control: CGPoint(x: side, y: f))
-            p.addLine(to: CGPoint(x: side, y: f))
+            if !rim { p.addLine(to: CGPoint(x: side, y: f)) }
+        } else if rim {
+            p.addLine(to: CGPoint(x: 0, y: 0))
         }
-        p.closeSubpath()
+        if !rim { p.closeSubpath() }
         return p
+    }
+}
+// What makes the glass look like a pane rather than a tint: a thin lit edge and glare in the corners the light catches.
+struct GlassFinish: View {
+    let outline: AnyShape
+    let rim: AnyShape
+    var topGlare = true
+    var bottomGlare = true
+    // The rim stops this far above the bottom, where the panel's shoulders take it over.
+    var rimInset: CGFloat = 0
+    var body: some View {
+        ZStack {
+            if topGlare { glare(.topLeading) }
+            if bottomGlare { glare(.bottomTrailing) }
+            // Twice the width, clipped to the outline: a 1 pt line just inside the edge.
+            rim.stroke(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.22), .white.opacity(0.4)],
+                                      startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 2)
+                .clipShape(outline)
+                .mask { Rectangle().padding(.bottom, rimInset) }
+        }
+        .allowsHitTesting(false)
+    }
+    private func glare(_ corner: UnitPoint) -> some View {
+        outline.fill(RadialGradient(colors: [.white.opacity(0.22), .white.opacity(0)], center: corner, startRadius: 0, endRadius: 120))
     }
 }
 enum BarStyle: String, CaseIterable {
@@ -108,8 +153,13 @@ struct CompactView: View {
     var showOffender = false
     var alerts = true
     var showPower = false
+    // Height of the panel's shoulders beside the bar while it is attached.
+    var joinLift: CGFloat = 0
 
-    var outline: AnyShape { style == .flared ? AnyShape(FlaredShape(flare: flare, attached: attached)) : AnyShape(NotchShape(radius: attached ? 0 : 12)) }
+    var rim: AnyShape { style == .flared ? AnyShape(FlaredShape(flare: flare, attached: attached, rim: true, drop: drop)) : AnyShape(NotchShape(radius: attached ? 0 : 12, rim: true)) }
+    // Only the lit edges need the wings and the shoulders to meet exactly; the other colours keep their shape.
+    private var drop: CGFloat { barColor.hasRim ? joinLift : 0 }
+    var outline: AnyShape { style == .flared ? AnyShape(FlaredShape(flare: flare, attached: attached, drop: drop)) : AnyShape(NotchShape(radius: attached ? 0 : 12)) }
 
     // Width of each curved wing outside the body that holds the readings.
     var flare: CGFloat { style == .flared ? (height * 1.6).rounded() : 0 }
@@ -188,10 +238,15 @@ struct CompactView: View {
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
         .font(.system(size: 11, weight: .medium, design: .monospaced))
-        .foregroundStyle(statusColor(alerts ? sample.alert : 0, normal: textColor.color))
+        .foregroundStyle(statusColor(alerts ? sample.alert : 0, normal: barColor.ink(textColor)))
         .padding(.horizontal, (notchWidth > 0 ? 0 : 12) + flare + swell.width)
         .frame(height: height + swell.height)
-        .background { outline.fill(barColor.color) }
+        .background {
+            outline.fill(barColor.color)
+            // The rim stops where the panel's shoulders take over.
+            if barColor.hasRim { GlassFinish(outline: outline, rim: rim, topGlare: !attached, bottomGlare: !attached, rimInset: joinLift) }
+        }
+        .environment(\.colorScheme, barColor.isLight ? .light : .dark)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("CPU \(percent(sample.cpu)), GPU \(percent(sample.gpu)), RAM used \(ramUsage)\(powerText.map { ", power \($0)" } ?? "")")
     }
@@ -200,7 +255,7 @@ struct Sparkline: View {
     let values:[Double?];let color:Color
     var body:some View {
         GeometryReader { g in
-            Path { p in for line in 0...2 { let y=g.size.height*CGFloat(line)/2;p.move(to:CGPoint(x:0,y:y));p.addLine(to:CGPoint(x:g.size.width,y:y)) } }.stroke(.white.opacity(0.08),lineWidth:0.5)
+            Path { p in for line in 0...2 { let y=g.size.height*CGFloat(line)/2;p.move(to:CGPoint(x:0,y:y));p.addLine(to:CGPoint(x:g.size.width,y:y)) } }.stroke(hairline,lineWidth:0.5)
             Path { p in var started=false;for (i,v) in values.enumerated() { guard let v else { started=false;continue };let point=CGPoint(x:g.size.width*CGFloat(i)/CGFloat(max(values.count-1,1)),y:g.size.height*(1-CGFloat(min(100,max(0,v)))/100));if started { p.addLine(to:point) } else { p.move(to:point);started=true } } }.stroke(color,style:StrokeStyle(lineWidth:1.6,lineJoin:.round))
         }.frame(height:35).accessibilityHidden(true)
     }
@@ -224,7 +279,11 @@ struct ExpandedView: View {
     var alerts = true
     var quit: ((QuitTarget) -> Void)? = nil
     var hold: (UUID, Bool) -> Void = { _, _ in }
-    private var width: CGFloat { wide ? Self.wideWidth : max(Self.verticalWidth, neck ?? 0) }
+    static func width(neck: CGFloat?, wide: Bool) -> CGFloat { wide ? wideWidth : max(verticalWidth, neck ?? 0) }
+    static func lift(neck: CGFloat?, wide: Bool) -> CGFloat {
+        PanelShape.lift(width: width(neck: neck, wide: wide), neck: neck, fillet: wide ? PanelShape.wideFillet : PanelShape.fillet)
+    }
+    private var width: CGFloat { Self.width(neck: neck, wide: wide) }
     let sample:Sample;let history:[HistoryPoint];let pinned:Bool;let wide:Bool;let wideFits:Bool;let togglePin:()->Void;let toggleLayout:()->Void
     private let topCPU:[ProcessSample];private let topMemory:[ProcessSample]
     init(sample:Sample,history:[HistoryPoint],neck:CGFloat?=nil,barColor:BarColor = .black,textColor:TextColor = .white,alerts:Bool=true,pinned:Bool=false,wide:Bool=false,wideFits:Bool=true,togglePin:@escaping ()->Void={},toggleLayout:@escaping ()->Void={}) {
@@ -236,8 +295,9 @@ struct ExpandedView: View {
         VStack(alignment:.leading,spacing:13) {
             // No title row in the wide layout: its charts start right under the bar.
             if wide { wideContent } else { header;verticalContent }
-        }.padding(.horizontal,20).padding(.bottom,wide ? 14:20).padding(.top,topPadding).frame(width:width).foregroundStyle(textColor.color).background(barColor.color).clipShape(outline).environment(\.colorScheme,.dark)
+        }.padding(.horizontal,20).padding(.bottom,wide ? 14:20).padding(.top,topPadding).frame(width:width).foregroundStyle(ink).background { barColor.color;if barColor.hasRim { GlassFinish(outline:AnyShape(outline),rim:AnyShape(PanelShape(neck:neck,fillet:fillet,rim:true)),topGlare:false) } }.clipShape(outline).environment(\.colorScheme,barColor.isLight ? .light:.dark)
     }
+    private var ink:Color { barColor.ink(textColor) }
     var outline:PanelShape { PanelShape(neck:neck,fillet:fillet) }
     var lift:CGFloat { PanelShape.lift(width:width,neck:neck,fillet:fillet) }
     private var fillet:CGFloat { wide ? PanelShape.wideFillet : PanelShape.fillet }
@@ -275,8 +335,8 @@ struct ExpandedView: View {
         }
     }
     private func column<Content:View>(@ViewBuilder _ content:()->Content) -> some View { VStack(alignment:.leading,spacing:12,content:content).frame(maxWidth:.infinity,alignment:.topLeading) }
-    private var columnSeparator:some View { Rectangle().fill(.white.opacity(0.08)).frame(width:1).padding(.horizontal,12) }
-    private var separator:some View { Divider().overlay(.white.opacity(0.08)) }
+    private var columnSeparator:some View { Rectangle().fill(hairline).frame(width:1).padding(.horizontal,12) }
+    private var separator:some View { Divider().overlay(hairline) }
     private var header:some View {
         HStack(spacing:12) {
             HStack(spacing:8) { Text("SergeoStat").font(.system(size:16,weight:.semibold));Text("SYSTEM").font(.system(size:9,weight:.medium)).tracking(1.3).foregroundStyle(muted) }
@@ -290,17 +350,17 @@ struct ExpandedView: View {
             Button(action:togglePin) { Image(systemName:pinned ? "pin.fill":"pin") }.buttonStyle(.plain).help(pinned ? "Unpin":"Pin").accessibilityLabel(pinned ? "Unpin panel":"Pin panel")
         }
     }
-    private var cpuChart:some View { chart("CPU",percent(sample.cpu),history.map { $0.cpu },Color(red:0.45,green:0.78,blue:1)) }
-    private var gpuChart:some View { chart("GPU",percent(sample.gpu),history.map { $0.gpu },Color(red:0.7,green:0.61,blue:1)) }
-    private var ramChart:some View { chart("RAM",sample.total>0 ? percent(Double(sample.used)/Double(sample.total)*100):"—",history.map { $0.ram },Color(red:0.4,green:0.85,blue:0.68)) }
+    private var cpuChart:some View { chart("CPU",percent(sample.cpu),history.map { $0.cpu },chartBlue) }
+    private var gpuChart:some View { chart("GPU",percent(sample.gpu),history.map { $0.gpu },chartViolet) }
+    private var ramChart:some View { chart("RAM",sample.total>0 ? percent(Double(sample.used)/Double(sample.total)*100):"—",history.map { $0.ram },chartGreen) }
     private var historyCaption:some View { HStack { Text("History · 2 minutes");Spacer();Text("100% = all cores") }.font(.system(size:9)).foregroundStyle(muted) }
-    private var cores:some View { VStack(alignment:.leading,spacing:6) { HStack { label("PER-CORE LOAD");Spacer();Text("\(sample.cores.count) cores").font(.system(size:10)).foregroundStyle(muted) };HStack(alignment:.bottom,spacing:3) { ForEach(Array(sample.cores.enumerated()),id:\.offset) { i,v in VStack(spacing:3) { GeometryReader { g in RoundedRectangle(cornerRadius:2).fill(.white.opacity(0.08));RoundedRectangle(cornerRadius:2).fill(Color(red:0.45,green:0.78,blue:1)).frame(height:max(2,g.size.height*v/100)).frame(maxHeight:.infinity,alignment:.bottom) }.frame(height:28);Text("\(i+1)").font(.system(size:7)).lineLimit(1).fixedSize().frame(maxWidth:.infinity).foregroundStyle(muted) }.accessibilityLabel("Core \(i+1): \(percent(v))") } } } }
+    private var cores:some View { VStack(alignment:.leading,spacing:6) { HStack { label("PER-CORE LOAD");Spacer();Text("\(sample.cores.count) cores").font(.system(size:10)).foregroundStyle(muted) };HStack(alignment:.bottom,spacing:3) { ForEach(Array(sample.cores.enumerated()),id:\.offset) { i,v in VStack(spacing:3) { GeometryReader { g in RoundedRectangle(cornerRadius:2).fill(hairline);RoundedRectangle(cornerRadius:2).fill(chartBlue).frame(height:max(2,g.size.height*v/100)).frame(maxHeight:.infinity,alignment:.bottom) }.frame(height:28);Text("\(i+1)").font(.system(size:7)).lineLimit(1).fixedSize().frame(maxWidth:.infinity).foregroundStyle(muted) }.accessibilityLabel("Core \(i+1): \(percent(v))") } } } }
     @ViewBuilder private var memory:some View {
-        HStack { label("RAM");Spacer();Text("\(bytes(sample.used)) / \(bytes(sample.total))").monospacedDigit().foregroundStyle(textColor.color) }.font(.system(size:11))
-        GeometryReader { g in HStack(spacing:1) { ramPart(sample.apps,g.size.width,Color(red:0.45,green:0.78,blue:1));ramPart(sample.wired,g.size.width,Color(red:0.7,green:0.61,blue:1));ramPart(sample.compressed,g.size.width,Color(red:0.4,green:0.85,blue:0.68));ramPart(sample.free,g.size.width,.white.opacity(0.15)) } }.frame(height:5).clipShape(Capsule())
+        HStack { label("RAM");Spacer();Text("\(bytes(sample.used)) / \(bytes(sample.total))").monospacedDigit().foregroundStyle(ink) }.font(.system(size:11))
+        GeometryReader { g in HStack(spacing:1) { ramPart(sample.apps,g.size.width,chartBlue);ramPart(sample.wired,g.size.width,chartViolet);ramPart(sample.compressed,g.size.width,chartGreen);ramPart(sample.free,g.size.width,Color.primary.opacity(0.15)) } }.frame(height:5).clipShape(Capsule())
         HStack { memoryDetail("Apps",sample.apps);Spacer();memoryDetail("Wired",sample.wired);Spacer();memoryDetail("Compressed",sample.compressed);Spacer();memoryDetail("Free",sample.free) }
     }
-    private var memoryStats:some View { HStack { detail("Swap",bytes(sample.swap));Spacer();detail("Pressure",sample.pressureName);Spacer();detail("Thermal",sample.thermalName,statusColor(alerts ? sample.alert : 0,normal:textColor.color)) } }
+    private var memoryStats:some View { HStack { detail("Swap",bytes(sample.swap));Spacer();detail("Pressure",sample.pressureName);Spacer();detail("Thermal",sample.thermalName,statusColor(alerts ? sample.alert : 0,normal:ink)) } }
     @ViewBuilder private var processError:some View { if let error=sample.processError { Text(error).font(.system(size:10)).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true) } }
     private var ramList:some View { processList("TOP BY RAM","RAM") { ForEach(topMemory) { p in processRow(p.name,p.pid,(p.memoryApproximate ? "≈":"")+bytes(p.memory)) } } }
     private var cpuList:some View { processList("TOP BY CPU","CPU") { ForEach(topCPU) { p in processRow(p.name,p.pid,percent(p.cpu)) } } }
@@ -337,7 +397,7 @@ struct ExpandedView: View {
     private func label(_ text:String) -> some View { Text(text).font(.system(size:9,weight:.semibold)).tracking(1).foregroundStyle(muted) }
     private func ramPart(_ size:UInt64,_ width:CGFloat,_ color:Color) -> some View { color.frame(width:sample.total>0 ? max(0,(width-3)*Double(size)/Double(sample.total)):0) }
     private func memoryDetail(_ name:String,_ value:UInt64) -> some View { VStack(alignment:.leading,spacing:3) { Text(name).font(.system(size:9)).foregroundStyle(muted);Text(bytes(value)).font(.system(size:11)).monospacedDigit() } }
-    private func detail(_ name:String,_ value:String,_ color:Color? = nil) -> some View { VStack(alignment:.leading,spacing:3) { Text(name).font(.system(size:9)).foregroundStyle(muted);Text(value).font(.system(size:11)).foregroundStyle(color ?? textColor.color).monospacedDigit() } }
+    private func detail(_ name:String,_ value:String,_ color:Color? = nil) -> some View { VStack(alignment:.leading,spacing:3) { Text(name).font(.system(size:9)).foregroundStyle(muted);Text(value).font(.system(size:11)).foregroundStyle(color ?? ink).monospacedDigit() } }
 }
 func watts(_ v:Double) -> String { String(format:v<9.95 ? "%.1f W":"%.0f W",v) }
 func rate(_ v:Double) -> String { v >= 1_048_576 ? String(format:"%.1f MB/s",v/1_048_576):String(format:"%.0f KB/s",v/1024) }

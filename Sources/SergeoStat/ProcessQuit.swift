@@ -116,7 +116,7 @@ struct ProcessRow: View {
                 .padding(.trailing, Self.valueWidth + 8)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 4).fill(.white.opacity(hovered ? 0.08 : 0)))
+        .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(hovered ? 0.09 : 0)))
         .background { if quit != nil { HoverArea { inside in hold(row, inside); if inside != hovered { hovered = inside } } } }
     }
 }
