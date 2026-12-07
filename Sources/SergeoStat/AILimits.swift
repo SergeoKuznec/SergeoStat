@@ -38,13 +38,13 @@ enum AIService: String, CaseIterable, Identifiable {
         case .kimi: return KimiUsage.tool != nil
         }
     }
-    // Shown when the tool is here but has nothing to say yet: most often because this Mac was never
+    // Shown when the tool is here but has nothing to say. One common reason is that this Mac was never
     // signed in to it, which SergeoStat cannot do on your behalf.
     var signInHint: String {
         switch self {
-        case .claude: return "No usage yet. If this Mac isn't signed in to Claude Code, run claude auth login."
-        case .codex: return "No usage yet. If this Mac isn't signed in to Codex, sign in and use it once."
-        case .kimi: return "No usage yet. If this Mac isn't signed in to Kimi Code, sign in and use it once."
+        case .claude: return "No figures yet. If this Mac isn't signed in to Claude Code, run: claude auth login"
+        case .codex: return "No figures yet. Codex writes them as you use it on this Mac."
+        case .kimi: return "No figures yet. If this Mac isn't signed in to Kimi Code, sign in there."
         }
     }
     private var bundleIdentifier: String {
@@ -217,7 +217,11 @@ enum CodexUsage {
         }
         func written(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
         var best: (time: String, usage: Usage)?
-        for file in found.map({ ($0, written($0)) }).sorted(by: { $0.1 > $1.1 }).prefix(8).map(\.0) {
+        let picked = found.map({ ($0, written($0)) }).sorted(by: { $0.1 > $1.1 }).prefix(8).map(\.0)
+        // Nothing is remembered about files that are no longer looked at.
+        let paths = Set(picked.map(\.path))
+        unpacked = unpacked.filter { paths.contains($0.key) }
+        for file in picked {
             if let record = latest(in: file), best.map({ record.time > $0.time }) != false { best = record }
         }
         return best?.usage
@@ -226,29 +230,43 @@ enum CodexUsage {
     // zstd's own tool, if this Mac has one: not bundled with SergeoStat, so a compressed session is read
     // only when it is there, and skipped like a missing file otherwise.
     static var zstdTool: String? {
-        ["/opt/homebrew/bin/unzstd", "/usr/local/bin/unzstd", "/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "/usr/bin/zstd"]
+        ["/opt/homebrew/bin/unzstd", "/usr/local/bin/unzstd", "/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "/opt/local/bin/zstd", "/usr/bin/zstd"]
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    // The records are near the end; sessions grow to tens of megabytes. A compressed session has no such
-    // offset to seek to, so it is decompressed whole before its tail is searched like a plain one.
-    static func latest(in file: URL, tail: Int = 1_048_576) -> (time: String, usage: Usage)? {
-        let data: Data
-        if file.pathExtension == "zst" {
-            guard let tool = zstdTool, let decompressed = runCommand(tool, ["-d", "-c", "-q", file.path], timeout: 10).data else { return nil }
-            data = decompressed.suffix(tail)
-        } else {
-            guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
-            defer { try? handle.close() }
-            let size = (try? handle.seekToEnd()) ?? 0
-            try? handle.seek(toOffset: size > UInt64(tail) ? size - UInt64(tail) : 0)
-            guard let tailData = try? handle.readToEnd() else { return nil }
-            data = tailData
-        }
+    // What a compressed session said, so that it is unpacked once and not every minute. Codex compresses
+    // sessions it no longer writes to. Used only from the reading queue.
+    private static var unpacked: [String: (stamp: String, record: (time: String, usage: Usage)?)] = [:]
+
+    // A compressed session has no offset to seek to: all of it is unpacked, and only the tail is kept.
+    private static func compressed(_ file: URL, tail: Int) -> (time: String, usage: Usage)? {
+        guard let tool = zstdTool else { return nil }
+        let facts = try? FileManager.default.attributesOfItem(atPath: file.path)
+        let stamp = "\(facts?[.size] ?? 0) \((facts?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
+        if let known = unpacked[file.path], known.stamp == stamp { return known.record }
+        // "unzstd" and "zstd" both take these. A file that is damaged or too slow to unpack says nothing,
+        // and is not tried again until it changes.
+        let record = runCommand(tool, ["-d", "-c", "-q", "--", file.path], timeout: 10, keep: tail).data.flatMap { last(in: $0) }
+        unpacked[file.path] = (stamp, record)
+        return record
+    }
+
+    private static func last(in data: Data) -> (time: String, usage: Usage)? {
         for line in String(decoding: data, as: UTF8.self).split(separator: "\n").reversed() where line.contains("\"rate_limits\"") {
             if let record = parse(Data(line.utf8)) { return record }
         }
         return nil
+    }
+
+    // The records are near the end; sessions grow to tens of megabytes.
+    static func latest(in file: URL, tail: Int = 1_048_576) -> (time: String, usage: Usage)? {
+        if file.pathExtension == "zst" { return compressed(file, tail: tail) }
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        try? handle.seek(toOffset: size > UInt64(tail) ? size - UInt64(tail) : 0)
+        guard let data = try? handle.readToEnd() else { return nil }
+        return last(in: data)
     }
 
     static func parse(_ line: Data) -> (time: String, usage: Usage)? {

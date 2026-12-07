@@ -31,7 +31,7 @@ struct Sample: Codable {
 }
 // Runs a short-lived tool without risking a pipe deadlock or a hang of the collector queue.
 func runCommand(_ path: String, _ arguments: [String], timeout: TimeInterval = 3, environment: [String: String]? = nil,
-                directory: URL? = nil, started: (pid_t) -> Void = { _ in }) -> (data: Data?, error: String?) {
+                directory: URL? = nil, keep: Int? = nil, started: (pid_t) -> Void = { _ in }) -> (data: Data?, error: String?) {
     let task = Process()
     task.executableURL = URL(fileURLWithPath: path)
     task.arguments = arguments
@@ -65,7 +65,11 @@ func runCommand(_ path: String, _ arguments: [String], timeout: TimeInterval = 3
         if ready < 0 && errno != EINTR { break }
         if ready <= 0 { continue }
         let count = read(descriptor, &buffer, buffer.count)
-        if count > 0 { data.append(buffer, count: count) }
+        if count > 0 {
+            data.append(buffer, count: count)
+            // Only the end is wanted: the rest is let go as it arrives.
+            if let keep, data.count > 2 * keep { data = Data(data.suffix(keep)) }
+        }
         else if count == 0 { finished = true }
         else if errno != EINTR { break }
     }
@@ -78,7 +82,7 @@ func runCommand(_ path: String, _ arguments: [String], timeout: TimeInterval = 3
         return (nil, "\(path) did not respond within \(Int(timeout)) s")
     }
     guard task.terminationStatus == 0 else { return (nil, "\(path) exited with code \(task.terminationStatus)") }
-    return (data, nil)
+    return (keep.map { Data(data.suffix($0)) } ?? data, nil)
 }
 
 func timeSinceBoot() -> Double {
