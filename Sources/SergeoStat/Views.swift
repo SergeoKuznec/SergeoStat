@@ -418,6 +418,7 @@ struct ExpandedView: View {
         power
         if showDevices { separator;devices }
         if showBusiest { separator;busiest }
+        HStack { Spacer();version }
     }
     // One column per resource: chart and top list stay level across the columns, details go below.
     private var wideContent:some View {
@@ -430,7 +431,7 @@ struct ExpandedView: View {
                 columnSeparator
                 column { gpuChart;gpuList;separator;networkDisk;power;if showDevices { separator;devices } }
             }.fixedSize(horizontal:false,vertical:true)
-            HStack(spacing:12) { hint;Spacer();Text("History · 2 minutes").font(.system(size:9)).foregroundStyle(muted);controls }
+            HStack(spacing:12) { hint;Spacer();Text("History · 2 minutes").font(.system(size:9)).foregroundStyle(muted);version;controls }
         }
     }
     private func column<Content:View>(@ViewBuilder _ content:()->Content) -> some View { VStack(alignment:.leading,spacing:12,content:content).frame(maxWidth:.infinity,alignment:.topLeading) }
@@ -475,6 +476,8 @@ struct ExpandedView: View {
     private var networkDisk:some View { VStack(alignment:.leading,spacing:9) { HStack { detail("Network ↓ / ↑","\(rate(sample.received)) / \(rate(sample.sent))");Spacer();detail("Disk · free / total","\(bytes(sample.diskFree)) / \(bytes(sample.diskTotal))") };SpeedTestRow(ink:ink) } }
     private var loadUptime:some View { HStack { detail("Load average",sample.load.map { String(format:"%.2f",$0) }.joined(separator:" · "));Spacer();if showTemperature,let value=sample.temperature { detail("Chip temp · CPU + GPU","\(Int(value.rounded()))°C");Spacer() };detail("Uptime",uptime(sample.uptime)) } }
     private var power:some View { HStack { if let battery=sample.battery { detail(sample.power=="AC power" ? "Battery · AC power":"Battery","\(battery)%") } else { Text("Power: no battery").font(.system(size:10)).foregroundStyle(muted) };if let input=sample.powerIn { Spacer();detail("From charger",watts(input)+(sample.adapterWatts.map { " of \($0) W" } ?? "")) };if let use=sample.powerUse { Spacer();detail("Mac uses",watts(use)) };Spacer();Text(sample.date,style:.time).font(.system(size:10,design:.monospaced)).foregroundStyle(muted) } }
+    // Which copy is running, quietly at the foot of the panel. Nothing when run outside the app bundle.
+    @ViewBuilder private var version: some View { if let number = Updater.currentVersion { Text("SergeoStat \(number)").font(.system(size: 9)).foregroundStyle(muted) } }
     private var aiLimits: some View { VStack(alignment: .leading, spacing: 6) { label("AI LIMITS"); UsageRow(ink: ink) } }
     private var folderGrid: some View {
         VStack(alignment: .leading, spacing: 6) {
