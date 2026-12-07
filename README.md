@@ -85,6 +85,10 @@ The signing key lives in the maintainer's keychain. A fork needs its own key (`s
 - GPU relies on undocumented IOKit driver properties, so treat it as an estimate. Total GPU load is the sum of the per-process GPU time over the last interval, capped at 100%. If the driver offers no per-process counters, the total falls back to `Device Utilization %`. Work done by processes that live shorter than a couple of seconds is mostly missed, and on a Mac with several GPUs their loads are added together.
 - Processes are read with `/bin/ps` and `/usr/bin/top`; `top` runs only while the panel is open.
 
+## Contact
+
+[kuznecovs@rpinfra.lv](mailto:kuznecovs@rpinfra.lv)
+
 ## License
 
 [MIT](LICENSE)

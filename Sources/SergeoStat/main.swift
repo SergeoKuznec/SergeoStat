@@ -1,3 +1,4 @@
+// SergeoStat. Contact: kuznecovs@rpinfra.lv
 import ServiceManagement
 import AppKit
 import SwiftUI
