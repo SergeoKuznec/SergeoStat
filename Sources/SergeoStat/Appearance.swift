@@ -208,7 +208,8 @@ final class GlassView: NSVisualEffectView {
     var density = 1.0 { didSet { frost() } }
     private var frosted = false
     private var systemBlur: Double?
-    private static let clearBlur = 12.0
+    // White glass is a touch more matte than the dark ones.
+    private var clearBlur: Double { isLight ? 22 : 12 }
 
     override func updateLayer() {
         super.updateLayer()
@@ -232,7 +233,7 @@ final class GlassView: NSVisualEffectView {
                 guard let blur, let radius = blur.value(forKey: "inputRadius") as? Double else { break }
                 let system = systemBlur ?? radius
                 systemBlur = system
-                next.setValue(Self.clearBlur + (system - Self.clearBlur) * density, forKeyPath: "filters.gaussianBlur.inputRadius")
+                next.setValue(clearBlur + (system - clearBlur) * density, forKeyPath: "filters.gaussianBlur.inputRadius")
                 frosted = true
             default: break
             }

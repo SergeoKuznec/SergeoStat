@@ -162,6 +162,7 @@ struct CompactView: View {
     var rim: AnyShape { style == .flared ? AnyShape(FlaredShape(flare: flare, attached: attached, rim: true, drop: drop)) : AnyShape(NotchShape(radius: attached ? 0 : 12, rim: true)) }
     // Only the lit edges need the wings and the shoulders to meet exactly; the other colours keep their shape.
     private var drop: CGFloat { barColor.hasRim ? joinLift : 0 }
+    private var glows: Bool { !barColor.isLight && barColor.hasHalo(opacity: opacity) }
     var outline: AnyShape { style == .flared ? AnyShape(FlaredShape(flare: flare, attached: attached, drop: drop)) : AnyShape(NotchShape(radius: attached ? 0 : 12)) }
 
     // Width of each curved wing outside the body that holds the readings.
@@ -242,13 +243,13 @@ struct CompactView: View {
         .fixedSize(horizontal: true, vertical: false)
         .font(.system(size: 11, weight: .medium, design: .monospaced))
         .foregroundStyle(statusColor(alerts ? sample.alert : 0, normal: barColor.ink(textColor)))
-        .shadow(color: barColor.hasHalo(opacity: opacity) ? barColor.halo : .clear, radius: barColor.hasHalo(opacity: opacity) ? 2 : 0)
+        .shadow(color: glows ? barColor.halo : .clear, radius: glows ? 2 : 0)
         .padding(.horizontal, (notchWidth > 0 ? 0 : 12) + flare + swell.width)
         .frame(height: height + swell.height)
         .background {
             outline.fill(barColor.color(opacity: opacity))
-            // The rim stops where the panel's shoulders take over.
-            if barColor.hasRim { GlassFinish(outline: outline, rim: rim, topGlare: !attached, bottomGlare: !attached, rimInset: joinLift) }
+            // The rim stops where the panel's shoulders take over. White glass has none: it reads as part of the menu bar.
+            if barColor.hasRim && !barColor.isLight { GlassFinish(outline: outline, rim: rim, topGlare: !attached, bottomGlare: !attached, rimInset: joinLift) }
         }
         .environment(\.colorScheme, barColor.isLight ? .light : .dark)
         .accessibilityElement(children: .combine)
@@ -379,7 +380,7 @@ struct ExpandedView: View {
         }
     }
     private var hint:some View { Text("Process CPU: 100% = one core · GPU: share of time per interval · click a row for Activity Monitor, × to close").font(.system(size:9)).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true) }
-    private var networkDisk:some View { HStack { detail("Network ↓ / ↑","\(rate(sample.received)) / \(rate(sample.sent))");Spacer();detail("Disk · free / total","\(bytes(sample.diskFree)) / \(bytes(sample.diskTotal))") } }
+    private var networkDisk:some View { VStack(alignment:.leading,spacing:9) { HStack { detail("Network ↓ / ↑","\(rate(sample.received)) / \(rate(sample.sent))");Spacer();detail("Disk · free / total","\(bytes(sample.diskFree)) / \(bytes(sample.diskTotal))") };SpeedTestRow(ink:ink) } }
     private var loadUptime:some View { HStack { detail("Load average",sample.load.map { String(format:"%.2f",$0) }.joined(separator:" · "));Spacer();detail("Uptime",uptime(sample.uptime)) } }
     private var power:some View { HStack { if let battery=sample.battery { detail(sample.power=="AC power" ? "Battery · AC power":"Battery","\(battery)%") } else { Text("Power: no battery").font(.system(size:10)).foregroundStyle(muted) };if let input=sample.powerIn { Spacer();detail("From charger",watts(input)+(sample.adapterWatts.map { " of \($0) W" } ?? "")) };if let use=sample.powerUse { Spacer();detail("Mac uses",watts(use)) };Spacer();Text(sample.date,style:.time).font(.system(size:10,design:.monospaced)).foregroundStyle(muted) } }
     private func chart(_ name:String,_ value:String,_ values:[Double?],_ color:Color) -> some View { VStack(alignment:.leading,spacing:5) { HStack { Text(name).font(.system(size:10,weight:.medium)).foregroundStyle(muted);Spacer();Text(value).font(.system(size:17,weight:.medium,design:.rounded)).monospacedDigit() };Sparkline(values:values,color:color) }.frame(maxWidth:.infinity) }

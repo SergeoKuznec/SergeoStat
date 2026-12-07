@@ -219,11 +219,18 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     }
 
     private func updateShake() {
-        guard Self.demoShake || (!Alerts.muted && monitor.sample.alert >= 2) else { stopShake(); return }
+        guard Self.demoShake || (!Alerts.muted && monitor.sample.alert >= 2) else {
+            // Only a running alarm is stopped: a single wobble asked for by `nudge` plays to its end.
+            if shakeCycle != nil { stopShake() }
+            return
+        }
         guard shakeCycle == nil else { return }
         shakeCycle = repeatingTimer(Self.shakePause) { $0.startBurst() }
         startBurst()
     }
+
+    // One wobble as a reminder, also with alerts off: the user asked for what has just finished.
+    func nudge() { startBurst() }
 
     // Common modes keep the motion going while a menu is tracking.
     private func repeatingTimer(_ interval: TimeInterval, _ action: @escaping @MainActor (ScreenWidget) -> Void) -> Timer {
@@ -362,7 +369,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         place(expanded, NSRect(x: x.rounded(), y: compactRest.minY - height + root.lift, width: size.width, height: height))
         if let bar = compactRoot {
             shadow.cast([(bar.outline.path(in: CGRect(origin: .zero, size: compactRest.size)).cgPath, compactRest),
-                         (root.outline.path(in: CGRect(origin: .zero, size: scrollFrame.size)).cgPath, expanded.frame)])
+                         (root.outline.path(in: CGRect(origin: .zero, size: scrollFrame.size)).cgPath, expanded.frame)], below: compactRest.minY)
         }
     }
 
@@ -520,6 +527,11 @@ private extension NSScreen {
     func applicationDidFinishLaunching(_ notification: Notification) {
         monitor.start()
         rebuild()
+        // An open panel already shows the result.
+        SpeedTest.shared.onFinish = { [weak self] in
+            guard let self, !self.widgets.contains(where: \.isExpanded) else { return }
+            self.widgets.forEach { $0.nudge() }
+        }
         observe(NotificationCenter.default, NSApplication.didChangeScreenParametersNotification) { $0.scheduleRebuild() }
         let workspace = NSWorkspace.shared.notificationCenter
         observe(workspace, NSWorkspace.screensDidSleepNotification) { $0.monitor.setPaused(.screensAsleep, true) }
@@ -778,5 +790,6 @@ private extension NSScreen {
         observers.forEach { $0.0.removeObserver($0.1) }
         restoreTimer?.invalidate()
         updateTimer?.invalidate()
+        SpeedTest.shared.cancel()
     }
 }

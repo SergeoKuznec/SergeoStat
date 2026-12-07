@@ -1,6 +1,6 @@
 import AppKit
 
-// A light shadow around the open panel and its bar, so their edge shows on a white background.
+// A light shadow around the open panel, so its edge shows on a white background. The bar casts none.
 // It lives in a window of its own: the panels keep their exact frames, and the system's window shadow
 // would also fall across the join. Nothing is drawn under the shapes themselves, so glass stays clear.
 @MainActor final class PanelShadow {
@@ -24,7 +24,6 @@ import AppKit
         shade.shadowOpacity = 0.28
         shade.shadowRadius = 12
         shade.shadowOffset = CGSize(width: 0, height: -4)
-        cut.fillRule = .evenOdd
         shade.mask = cut
         let view = NSView()
         view.wantsLayer = true
@@ -33,7 +32,8 @@ import AppKit
     }
 
     // Each piece is an outline counted from its top left corner, and the screen frame it is drawn in.
-    func cast(_ pieces: [(outline: CGPath, frame: NSRect)]) {
+    // Nothing is drawn above `ceiling`, the bar's lower edge: the bar stays a plain part of the menu bar.
+    func cast(_ pieces: [(outline: CGPath, frame: NSRect)], below ceiling: CGFloat) {
         guard let first = pieces.first else { return }
         let frame = pieces.dropFirst().reduce(first.frame) { $0.union($1.frame) }.insetBy(dx: -Self.margin, dy: -Self.margin)
         var silhouette: CGPath?
@@ -46,9 +46,8 @@ import AppKit
         guard let silhouette else { return }
         if window.frame != frame { window.setFrame(frame, display: true) }
         let bounds = CGRect(origin: .zero, size: frame.size)
-        let outside = CGMutablePath()
-        outside.addRect(bounds)
-        outside.addPath(silhouette)
+        let under = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, ceiling - frame.minY))
+        let outside = CGPath(rect: under, transform: nil).subtracting(silhouette)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         shade.frame = bounds

@@ -9,6 +9,7 @@ func liveSample() -> Sample {
 }
 @MainActor func snapshots(_ directory:String) throws {
     let dir=URL(fileURLWithPath:directory,isDirectory:true);try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+    SpeedTest.shared.forget()
     var s=Sample();s.cpu=28;s.gpu=19;s.total=48*1_073_741_824;s.apps=18*1_073_741_824;s.wired=5*1_073_741_824;s.compressed=4*1_073_741_824;s.free=21*1_073_741_824;s.used=s.apps+s.wired+s.compressed;s.swap=536_870_912;s.pressure=1;s.cores=(0..<18).map { Double(12+($0*17)%67) };s.received=2_700_000;s.sent=184_000;s.diskFree=384*1_073_741_824;s.diskTotal=926*1_073_741_824;s.load=[2.18,2.61,2.43];s.uptime=191_400;s.battery=78;s.power="AC power";s.powerIn=62;s.adapterWatts=96;s.powerUse=14
     let names=["WindowServer","Xcode","Safari","kernel_task","SergeoStat","Finder","mds_stores","Terminal"]
     s.processes=names.enumerated().map { ProcessSample(pid:Int32(100+$0.offset*47),name:$0.element,cpu:Double(82-$0.offset*10),memory:UInt64(1600-$0.offset*170)*1_048_576) }
