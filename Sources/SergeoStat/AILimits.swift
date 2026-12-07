@@ -26,6 +26,7 @@ struct UsageProblem: Equatable {
     let detail: String
     static let signedOut = UsageProblem(short: "not signed in", detail: "Claude Code on this Mac is not signed in (the desktop app signs in separately). In Terminal run: claude auth login")
     static let noPlan = UsageProblem(short: "no plan limits", detail: "Claude Code is signed in without a Claude subscription, so there are no plan limits to show.")
+    static let outdated = UsageProblem(short: "update Claude Code", detail: "This Claude Code is too old to tell its limits. In Terminal run: claude update")
     static let silent = UsageProblem(short: "no figures", detail: "Claude Code gave no figures. Try updating it: claude update")
 }
 
@@ -143,24 +144,37 @@ private func toolEnvironment(_ tool: String) -> [String: String] {
 }
 
 enum ClaudeUsage {
-    static var tool: String? {
+    // A Mac may hold more than one copy, and the first one found may be an old one.
+    static var tools: [String] {
         let home = NSHomeDirectory()
         return ["\(home)/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude", "\(home)/.claude/local/claude"]
-            .first { FileManager.default.isExecutableFile(atPath: $0) }
+            .filter { FileManager.default.isExecutableFile(atPath: $0) }
     }
+    static var tool: String? { tools.first }
 
     static let running = RunningTool()
+    // The copy that answered last time is asked first. Used only from the reading queue.
+    private static var answered: String?
 
     // `/usage` is answered by the tool itself: no model is called. No hooks, servers or saved session.
-    static func read() -> Usage? {
-        ask(["-p", "/usage", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""])
-            .flatMap { parse(String(decoding: $0, as: UTF8.self)) }
-    }
-
-    // Asked only when there are no figures. The answer also names the account: only the two facts below are looked at.
-    static func problem() -> UsageProblem {
-        // It ends with 1 when signed out, and is a short question: no long wait for it.
-        problem(in: ask(["auth", "status"], timeout: 10, anyStatus: true) ?? Data())
+    // Without figures from any copy, says why.
+    static func read(from tools: [String] = tools) -> (usage: Usage?, problem: UsageProblem?) {
+        var tooOld = false
+        // Several copies that hang must not hold up the other services for minutes.
+        let end = Date().addingTimeInterval(40)
+        for tool in tools.filter({ $0 == answered }) + tools.filter({ $0 != answered }) where Date() < end {
+            let answer = ask(tool, ["-p", "/usage", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""])
+                .map { String(decoding: $0, as: UTF8.self) } ?? ""
+            if let usage = parse(answer) { answered = tool; return (usage, nil) }
+            // What a version from before the command could be asked this way replies.
+            if answer.hasPrefix("Unknown skill") || answer.hasPrefix("Unknown command") { tooOld = true }
+        }
+        answered = nil
+        guard let first = tools.first else { return (nil, nil) }
+        // `auth status` ends with 1 when signed out, and is a short question: no long wait for it.
+        // Its answer also names the account: only the two facts in `problem(in:)` are looked at.
+        let sign = problem(in: ask(first, ["auth", "status"], timeout: 10, anyStatus: true) ?? Data())
+        return (nil, sign == .silent && tooOld ? .outdated : sign)
     }
 
     static func problem(in status: Data) -> UsageProblem {
@@ -171,8 +185,7 @@ enum ClaudeUsage {
     }
 
     // Figures are taken only from an answer that ended well.
-    private static func ask(_ arguments: [String], timeout: TimeInterval = 30, anyStatus: Bool = false) -> Data? {
-        guard let tool else { return nil }
+    private static func ask(_ tool: String, _ arguments: [String], timeout: TimeInterval = 30, anyStatus: Bool = false) -> Data? {
         // Gives up on time even if a child of the tool keeps the pipe open.
         let answer = runCommand(tool, arguments, timeout: timeout, environment: toolEnvironment(tool),
                                 directory: FileManager.default.temporaryDirectory, anyStatus: anyStatus, started: running.mark)
@@ -464,8 +477,7 @@ enum KimiUsage {
         if askKimi { lastKimi = Date() }
         queue.async { [weak self] in
             let codex = CodexUsage.read()
-            let claude = askClaude ? ClaudeUsage.read() : nil
-            let claudeProblem = askClaude && claude == nil && ClaudeUsage.tool != nil ? ClaudeUsage.problem() : nil
+            let (claude, claudeProblem) = askClaude ? ClaudeUsage.read() : (nil, nil)
             let kimi = askKimi ? KimiUsage.read() : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
