@@ -430,7 +430,7 @@ struct ExpandedView: View {
         GeometryReader { g in HStack(spacing:1) { ramPart(sample.apps,g.size.width,chartBlue);ramPart(sample.wired,g.size.width,chartViolet);ramPart(sample.compressed,g.size.width,chartGreen);ramPart(sample.free,g.size.width,Color.primary.opacity(0.15)) } }.frame(height:5).clipShape(Capsule())
         HStack { memoryDetail("Apps",sample.apps);Spacer();memoryDetail("Wired",sample.wired);Spacer();memoryDetail("Compressed",sample.compressed);Spacer();memoryDetail("Free",sample.free) }
     }
-    private var memoryStats:some View { HStack { detail("Swap",bytes(sample.swap));Spacer();detail("Pressure",sample.pressureName);Spacer();detail("Thermal",sample.thermalName+(showTemperature ? sample.temperature.map { " · \(Int($0.rounded()))°C" } ?? "":""),statusColor(alerts ? sample.alert : 0,normal:ink)) } }
+    private var memoryStats:some View { HStack { detail("Swap",bytes(sample.swap));Spacer();detail("Pressure",sample.pressureName);Spacer();detail("Thermal",sample.thermalName,statusColor(alerts ? sample.alert : 0,normal:ink)) } }
     @ViewBuilder private var processError:some View { if let error=sample.processError { Text(error).font(.system(size:10)).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true) } }
     private var ramList:some View { processList("TOP BY RAM","RAM") { ForEach(topMemory) { p in processRow(p.name,p.pid,(p.memoryApproximate ? "≈":"")+bytes(p.memory)) } } }
     private var cpuList:some View { processList("TOP BY CPU","CPU") { ForEach(topCPU) { p in processRow(p.name,p.pid,percent(p.cpu)) } } }
@@ -444,7 +444,7 @@ struct ExpandedView: View {
     }
     private var hint:some View { Text("Process CPU: 100% = one core · GPU: share of time per interval · click a row for Activity Monitor, × to close").font(.system(size:9)).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true) }
     private var networkDisk:some View { VStack(alignment:.leading,spacing:9) { HStack { detail("Network ↓ / ↑","\(rate(sample.received)) / \(rate(sample.sent))");Spacer();detail("Disk · free / total","\(bytes(sample.diskFree)) / \(bytes(sample.diskTotal))") };SpeedTestRow(ink:ink) } }
-    private var loadUptime:some View { HStack { detail("Load average",sample.load.map { String(format:"%.2f",$0) }.joined(separator:" · "));Spacer();detail("Uptime",uptime(sample.uptime)) } }
+    private var loadUptime:some View { HStack { detail("Load average",sample.load.map { String(format:"%.2f",$0) }.joined(separator:" · "));Spacer();if showTemperature,let value=sample.temperature { detail("Chip temp · CPU + GPU","\(Int(value.rounded()))°C");Spacer() };detail("Uptime",uptime(sample.uptime)) } }
     private var power:some View { HStack { if let battery=sample.battery { detail(sample.power=="AC power" ? "Battery · AC power":"Battery","\(battery)%") } else { Text("Power: no battery").font(.system(size:10)).foregroundStyle(muted) };if let input=sample.powerIn { Spacer();detail("From charger",watts(input)+(sample.adapterWatts.map { " of \($0) W" } ?? "")) };if let use=sample.powerUse { Spacer();detail("Mac uses",watts(use)) };Spacer();Text(sample.date,style:.time).font(.system(size:10,design:.monospaced)).foregroundStyle(muted) } }
     private var folderGrid: some View {
         VStack(alignment: .leading, spacing: 6) {

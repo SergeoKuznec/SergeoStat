@@ -30,7 +30,7 @@ A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RA
   - *Folder shortcuts*: up to four folders in the panel, under the RAM details. Choose them in the menu or with *+ Add folder* in the panel; a click opens the folder in Finder.
   - *Timer*: 5, 15, 25, 45 or 60 minutes, counting down in the bar. At the end the bar wobbles three times and says *Time!* until you point at it (or for five minutes). It makes no sound.
   - *Keep Mac awake*: for an hour or until you turn it off, with a cup in the bar. It holds off idle sleep of the Mac and the display; closing the lid still sleeps. Quitting SergeoStat ends it.
-  - *Chip temperature*: the hottest sensor on the chip, in the bar and next to the thermal state. Apple has no public API for it, so a future macOS or chip may stop reporting it.
+  - *Chip temperature*: the hottest sensor on the chip, in the bar and under the CPU details. CPU and GPU share one chip, so there is one figure for both. Apple has no public API for it, so a future macOS or chip may stop reporting it.
   - *Network speed in bar*: download and upload right now, in bytes per second.
   - *Device batteries*: keyboard, mouse, trackpad and headphones that report their charge, listed in the panel. At 15% or less the bar wobbles once and shows a battery sign.
   - *Busiest apps in the last hour*: average CPU and peak memory per app, in the panel. It starts counting when you turn it on, is kept in memory only, and misses processes that live a few seconds.
