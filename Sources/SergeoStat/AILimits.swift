@@ -455,14 +455,14 @@ struct UsageRing: View {
     }
 }
 
-// One service in the panel: the ring with the 5 hour reset beside it, the week or month as a short bar below with its reset.
+// One service in the panel: the ring with the 5 hour percentage and reset beside it, the week or month as a short bar below with its reset.
 struct UsageCard: View {
     let service: AIService
     let usage: Usage?
     let ink: Color
     var width: CGFloat = 106
 
-    private func clock(_ date: Date?) -> String { date.map { $0.formatted(date: .omitted, time: .shortened) } ?? "" }
+    private func clock(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
     private func day(_ date: Date?) -> String { date.map { $0.formatted(.dateTime.day().month(.abbreviated).hour().minute()) } ?? "" }
 
     var body: some View {
@@ -470,7 +470,12 @@ struct UsageCard: View {
         VStack(spacing: 5) {
             HStack(spacing: 7) {
                 UsageRing(service: service, used: session?.used)
-                Text(usage == nil ? "—" : clock(session?.resets)).font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(ink)
+                // How much of the 5 hours is used (100% = nothing left), and under it when it comes back.
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(session.map { "\(Int($0.used.rounded()))%" } ?? "—").font(.system(size: 11, weight: .semibold))
+                    if let resets = session?.resets { Text(clock(resets)).font(.system(size: 10)) }
+                }
+                .monospacedDigit().foregroundStyle(ink)
             }
             .help("\(service.title), 5 hour limit" + (session.map { ": \(Int($0.used.rounded()))% used" } ?? ""))
             HStack(spacing: 6) {
