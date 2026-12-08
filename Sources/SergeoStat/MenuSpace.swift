@@ -68,7 +68,7 @@ enum DynamicBar {
             var position: CFTypeRef?, size: CFTypeRef?
             guard AXUIElementCopyAttributeValue(item, kAXPositionAttribute as CFString, &position) == .success,
                   AXUIElementCopyAttributeValue(item, kAXSizeAttribute as CFString, &size) == .success,
-                  let position, let size else { return nil }
+                  let position, let size, CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
             var origin = CGPoint.zero, extent = CGSize.zero
             guard AXValueGetValue(position as! AXValue, .cgPoint, &origin), AXValueGetValue(size as! AXValue, .cgSize, &extent),
                   extent.width > 0 else { return nil }
