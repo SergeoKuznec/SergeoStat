@@ -21,8 +21,19 @@ enum DynamicBar {
 
     static var isAllowed: Bool { AXIsProcessTrusted() }
 
-    // Shows the system's request to allow the app, once macOS agrees to show it.
-    static func askToBeAllowed() {
+    // Asks with a clean slate. A permission given to a copy signed otherwise (every release before 3.0) stays in
+    // the list, looking switched on, and never counts again: only this app's own entry is cleared, and only while
+    // it is not allowed.
+    static func askAfresh() {
+        if !isAllowed, let id = Bundle.main.bundleIdentifier {
+            let reset = Process()
+            reset.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+            reset.arguments = ["reset", "Accessibility", id]
+            reset.standardOutput = FileHandle.nullDevice
+            reset.standardError = FileHandle.nullDevice
+            if (try? reset.run()) != nil { reset.waitUntilExit() }
+        }
+        // Shows the system's request and puts the app in the list.
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
     }
 

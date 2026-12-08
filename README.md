@@ -16,7 +16,7 @@ A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RA
 
 ## Features
 
-- A new installation starts with the white glass bar, the wide panel opening after half a second, a compact, fitted and dynamic bar on the built-in screen, temperature and watts in the bar, AI limits in the panel, device batteries and warnings on. The dynamic part waits until you allow it under Accessibility: SergeoStat says so once, and *Main display* → *Allow in Accessibility…* leads there. Everything can be changed in the right-click menu, and updating keeps your settings.
+- A new installation starts with the white glass bar, the wide panel opening after half a second, a compact, fitted and dynamic bar on the built-in screen, temperature and watts in the bar, AI limits in the panel, device batteries and warnings on. The dynamic part waits until you allow it under Accessibility: SergeoStat asks at launch, and *Main display* → *Allow in Accessibility…* leads there. Everything can be changed in the right-click menu, and updating keeps your settings.
 - Compact bar on every display: `CPU %`, `GPU %`, `RAM used/total`. Without a notch it is a small pill at the top centre.
 - Rest the pointer on the bar for a second to expand (so that passing by opens nothing), or click to open at once. The wait is yours to choose in the menu: *Open panel on hover* → immediately, after 0.5, 1 or 2 seconds. The panel closes half a second after the pointer leaves it; the pin in the panel keeps it open. The panel flows out from under the bar and sits level with the bar's lower edge, as one piece with it, with a light shadow around the panel so its edge shows on a white background. Two-minute CPU/GPU/RAM history, per-core load, memory breakdown, swap, memory pressure, thermal state, network, free and total disk space, load average, uptime, battery charge, and watts: what the charger delivers (with its rating) and what the Mac uses.
 - Top 5 processes by RAM, CPU and GPU. Click a row to open Activity Monitor. Point at a row and click the cross to close that process, after a confirmation (the lists stand still while the cursor is on a row); if it is still running a few seconds later, you are offered to force it. The cross is not offered for processes of other users, `WindowServer`, `loginwindow`, `launchd`, `kernel_task` or SergeoStat itself.
@@ -49,16 +49,15 @@ A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RA
 
 ## The dynamic bar does not move
 
-It needs the *Accessibility* permission to know where the menus are.
+It needs the *Accessibility* permission to know where the menus are. SergeoStat asks for it at launch.
 
-1. Right-click the bar → **Main display**. **Dynamic bar** should be ticked.
-2. If you see **Allow in Accessibility…**, choose it and turn SergeoStat on.
-3. If SergeoStat is already on in that list but the menu still offers **Allow in Accessibility…**: select it in the list, remove it with **−**, then add it again with **+**.
-4. Switch to another app and keep the pointer off the bar. The menu should now say **Dynamic bar: sees the menus**.
+1. Choose **Open Settings** in that question, or right-click the bar → **Main display** → **Allow in Accessibility…**.
+2. Turn **SergeoStat** on in the list.
+3. Switch to another app and keep the pointer off the bar. The menu should now say **Dynamic bar: sees the menus**.
 
 The bar moves only when the menus of the app in front would be under it.
 
-**Coming from 2.21 or earlier,** do step 3 once. Those versions were signed differently every time, so macOS took each update for a new app. Releases from 3.0 on carry one signature, and the permission stays through updates.
+Releases before 3.0 were signed differently every time, so macOS took each update for a new app and an old entry in the list stopped counting. From 3.0 on all releases carry one signature, and the permission stays through updates. If you are on 3.0 and the list shows SergeoStat as on while the bar stands still, remove it with **−** and add it again; later versions clear such an entry themselves.
 
 ## AI limits: what each Mac needs
 

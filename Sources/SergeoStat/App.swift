@@ -783,27 +783,27 @@ private extension NSScreen {
         observe(workspace, NSWorkspace.screensDidSleepNotification) { $0.monitor.setPaused(.screensAsleep, true) }
         observe(workspace, NSWorkspace.screensDidWakeNotification) { $0.monitor.setPaused(.screensAsleep, false) }
         // Shortly after launch, then a few times a day.
-        later(2) { $0.askForMenusOnce() }
+        later(2) { $0.askForMenus() }
         later(15) { $0.checkForUpdates(asked: false) }
         updateTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkForUpdates(asked: false) }
         }
     }
 
-    // The dynamic bar stands still until allowed, and after an update macOS may no longer count an earlier
-    // permission: say so, once for each version.
-    private func askForMenusOnce() {
-        let key = "askedForMenus"
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        guard DynamicBar.isOn, !MenuSpace.isAllowed, !confirming, NSApp.modalWindow == nil,
-              UserDefaults.standard.string(forKey: key) != version else { return }
-        UserDefaults.standard.set(version, forKey: key)
+    // The dynamic bar stands still until allowed: said at every launch for as long as that is so.
+    private func askForMenus() {
+        guard DynamicBar.isOn, !MenuSpace.isAllowed, !confirming, NSApp.modalWindow == nil else { return }
         let alert = NSAlert()
         alert.messageText = "The dynamic bar needs your permission"
-        alert.informativeText = "To stay off the menus, SergeoStat has to know where they are. Turn it on under System Settings → Privacy & Security → Accessibility.\n\nAlready on there? After an update macOS may ignore that: remove SergeoStat with the “−” button, then add it again."
+        alert.informativeText = "To stay off the menus, SergeoStat has to know where they are. Choose Open Settings, then turn SergeoStat on in the list."
         alert.addButton(withTitle: "Open Settings")
         alert.addButton(withTitle: "Not now")
-        if folded({ NSApp.activate(); return alert.runModal() }) == .alertFirstButtonReturn { openAccessibility() }
+        alert.addButton(withTitle: "Turn off dynamic bar")
+        switch folded({ NSApp.activate(); return alert.runModal() }) {
+        case .alertFirstButtonReturn: openAccessibility()
+        case .alertThirdButtonReturn: toggleDynamic()
+        default: break
+        }
     }
 
     private var updateTimer: Timer?
@@ -1272,12 +1272,12 @@ private extension NSScreen {
     @objc func toggleCompact() { CompactBar.isOn.toggle();widgets.forEach { $0.refresh() } }
     @objc func toggleDynamic() {
         DynamicBar.isOn.toggle()
-        if DynamicBar.isOn && !MenuSpace.isAllowed { MenuSpace.askToBeAllowed() }
+        if DynamicBar.isOn && !MenuSpace.isAllowed { MenuSpace.askAfresh() }
         MenuSpace.shared.refresh()
         widgets.forEach { $0.refresh() }
     }
     @objc func openAccessibility() {
-        MenuSpace.askToBeAllowed()
+        MenuSpace.askAfresh()
         if let page = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { NSWorkspace.shared.open(page) }
     }
     @objc func toggleMainOnly() { MainScreenOnly.isOn.toggle();rebuild() }
