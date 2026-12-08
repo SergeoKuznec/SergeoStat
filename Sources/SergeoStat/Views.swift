@@ -243,12 +243,16 @@ struct CompactView: View {
     private var leftWidth: CGFloat { (folderOnRight ? 0 : folderWidth) + leftReadings }
     private var rightWidth: CGFloat { rightReadings + (folderOnRight ? folderWidth : 0) + (offender.map { half + offenderWidth($0) } ?? 0) }
     private var folderSign: some View { Image(systemName: "folder.fill").font(.system(size: 11)).frame(width: Self.iconWidth).opacity(0.75) }
+    // The folder sign ends the bar on its side: a little more room there, or it looks squeezed into the corner.
+    private var folderMargin: CGFloat { tight ? 8 : 5 }
+    private var leftMargin: CGFloat { hasFolder && !folderOnRight ? folderMargin : 0 }
+    private var rightMargin: CGFloat { folderOnRight ? folderMargin : 0 }
     // Where along a bar `width` wide a click means the folder; nil without one.
     func folderZone(width: CGFloat) -> ClosedRange<CGFloat>? {
         guard hasFolder else { return nil }
         // On a notched screen the readings sit centred in their ear. A puffed up bar pushes them inwards.
-        let ear = folderOnRight ? (rightEar - rightWidth) / 2 : (leftEar - leftWidth) / 2
-        let reach = swell.width + flare + (notchWidth > 0 ? ear : pillPadding) + Self.iconWidth + half
+        let ear = folderOnRight ? (rightEar - rightWidth - rightMargin) / 2 : (leftEar - leftWidth - leftMargin) / 2
+        let reach = swell.width + flare + (notchWidth > 0 ? ear : pillPadding) + folderMargin + Self.iconWidth + half
         return folderOnRight ? (width - reach)...width : 0...reach
     }
     // Width of the right-hand extras with the gaps before them.
@@ -285,8 +289,8 @@ struct CompactView: View {
 
     // Unless fitted, both ears share one width so the bar stays centred on the notch, in line with the panel below.
     // The offender sits in the right ear, next to the shorter text, to keep that shared width small.
-    var leftEar: CGFloat { 2 * earPadding + (fitted ? leftWidth : max(leftWidth, rightWidth)) }
-    var rightEar: CGFloat { 2 * earPadding + (fitted ? rightWidth : max(leftWidth, rightWidth)) }
+    var leftEar: CGFloat { 2 * earPadding + (fitted ? leftWidth + leftMargin : max(leftWidth + leftMargin, rightWidth + rightMargin)) }
+    var rightEar: CGFloat { 2 * earPadding + (fitted ? rightWidth + rightMargin : max(leftWidth + leftMargin, rightWidth + rightMargin)) }
 
     // A pale upright line in the middle of the gap before a reading; drawn over it, so it takes no room of its own.
     private var divider: some View {
@@ -311,6 +315,7 @@ struct CompactView: View {
                     Text(gpuText).frame(width: gpuWidth, alignment: tight ? .leading : .center).padding(.leading, half).overlay(alignment: .leading) { divider }
                     if let temperatureText { faint(temperatureText, temperatureWidth).padding(.leading, half).overlay(alignment: .leading) { divider } }
                 }
+                .padding(.leading, leftMargin)
                 .frame(width: leftEar)
                 Color.clear.frame(width: notchWidth)
                 HStack(spacing: half) {
@@ -320,9 +325,10 @@ struct CompactView: View {
                     if let offender { offenderText(offender) }
                     if folderOnRight { folderSign.padding(.leading, half) }
                 }
+                .padding(.trailing, rightMargin)
                 .frame(width: rightEar)
             } else {
-                if hasFolder { folderSign }
+                if hasFolder { folderSign.padding(.leading, folderMargin) }
                 if !rings.isEmpty { ringRow }
                 Text(cpuText).frame(width: cpuWidth)
                 between
