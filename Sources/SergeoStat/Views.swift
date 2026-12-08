@@ -211,9 +211,13 @@ struct CompactView: View {
     private var gpuText: String { "GPU \(percent(sample.gpu))" }
     private var ramUsage: String { usedOfTotal(sample.used, sample.total) }
     private var ramText: String { "RAM \(ramUsage)" }
-    // Minimum widths keep the widget from jittering as the digits change. A compact bar keeps room for two digits
-    // only and grows for a third; not while the panel hangs from it, which would move with every change.
-    private var full: String { tight && !attached ? "99" : "100" }
+    // Minimum widths keep the widget from jittering as the digits change. Beside a notch a compact bar sets its
+    // figures by two digits, and the room for a third is left over next to the notch (`leftSpare`, `rightSpare`):
+    // the bar keeps one width whatever the figures are, open or closed.
+    private var full: String { tight && notchWidth > 0 ? "99" : "100" }
+    private func spare(_ width: CGFloat, _ widest: String) -> CGFloat { max(0, Self.textWidth(widest) - width) }
+    private var leftSpare: CGFloat { tight && notchWidth > 0 ? spare(cpuWidth, "CPU 100%") + spare(gpuWidth, "GPU 100%") : 0 }
+    private var rightSpare: CGFloat { tight && notchWidth > 0 && powerText != nil ? spare(powerWidth, "100 W") : 0 }
     private var cpuWidth: CGFloat { max(Self.textWidth(cpuText), Self.textWidth("CPU \(full)%")) }
     private var gpuWidth: CGFloat { max(Self.textWidth(gpuText), Self.textWidth("GPU \(full)%")) }
     private var ramWidth: CGFloat { max(Self.textWidth(ramText), Self.textWidth("RAM \(usedOfTotal(sample.total, sample.total))")) }
@@ -251,7 +255,8 @@ struct CompactView: View {
     func folderZone(width: CGFloat) -> ClosedRange<CGFloat>? {
         guard hasFolder else { return nil }
         // On a notched screen the readings sit centred in their ear. A puffed up bar pushes them inwards.
-        let ear = folderOnRight ? (rightEar - rightWidth - rightMargin) / 2 : (leftEar - leftWidth - leftMargin) / 2
+        // A compact bar holds its readings against the outer end instead.
+        let ear = tight ? earPadding : folderOnRight ? (rightEar - rightWidth - rightMargin) / 2 : (leftEar - leftWidth - leftMargin) / 2
         let reach = swell.width + flare + (notchWidth > 0 ? ear : pillPadding) + folderMargin + Self.iconWidth + half
         return folderOnRight ? (width - reach)...width : 0...reach
     }
@@ -289,8 +294,10 @@ struct CompactView: View {
 
     // Unless fitted, both ears share one width so the bar stays centred on the notch, in line with the panel below.
     // The offender sits in the right ear, next to the shorter text, to keep that shared width small.
-    var leftEar: CGFloat { 2 * earPadding + (fitted ? leftWidth + leftMargin : max(leftWidth + leftMargin, rightWidth + rightMargin)) }
-    var rightEar: CGFloat { 2 * earPadding + (fitted ? rightWidth + rightMargin : max(leftWidth + leftMargin, rightWidth + rightMargin)) }
+    private var leftNeed: CGFloat { leftWidth + leftMargin + leftSpare }
+    private var rightNeed: CGFloat { rightWidth + rightMargin + rightSpare }
+    var leftEar: CGFloat { 2 * earPadding + (fitted ? leftNeed : max(leftNeed, rightNeed)) }
+    var rightEar: CGFloat { 2 * earPadding + (fitted ? rightNeed : max(leftNeed, rightNeed)) }
 
     // A pale upright line in the middle of the gap before a reading; drawn over it, so it takes no room of its own.
     private var divider: some View {
@@ -315,8 +322,8 @@ struct CompactView: View {
                     Text(gpuText).frame(width: gpuWidth, alignment: tight ? .leading : .center).padding(.leading, half).overlay(alignment: .leading) { divider }
                     if let temperatureText { faint(temperatureText, temperatureWidth).padding(.leading, half).overlay(alignment: .leading) { divider } }
                 }
-                .padding(.leading, leftMargin)
-                .frame(width: leftEar)
+                .padding(.leading, leftMargin + (tight ? earPadding : 0))
+                .frame(width: leftEar, alignment: tight ? .leading : .center)
                 Color.clear.frame(width: notchWidth)
                 HStack(spacing: half) {
                     Text(ramText).frame(width: ramWidth, alignment: tight ? .trailing : .center)
@@ -325,8 +332,8 @@ struct CompactView: View {
                     if let offender { offenderText(offender) }
                     if folderOnRight { folderSign.padding(.leading, half) }
                 }
-                .padding(.trailing, rightMargin)
-                .frame(width: rightEar)
+                .padding(.trailing, rightMargin + (tight ? earPadding : 0))
+                .frame(width: rightEar, alignment: tight ? .trailing : .center)
             } else {
                 if hasFolder { folderSign.padding(.leading, folderMargin) }
                 if !rings.isEmpty { ringRow }
