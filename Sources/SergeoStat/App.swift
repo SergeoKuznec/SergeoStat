@@ -50,8 +50,10 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private var hoveredRows: Set<UUID> = []
     // Set after a layout switch leaves the cursor outside the new frame.
     private var holdWork: DispatchWorkItem?
-    // Critical state: a short side-to-side wobble with a slight puff of the compact bar, repeated until the level drops.
+    // Critical state: a short side-to-side wobble with a slight puff of the compact bar.
     private static let shakePause: TimeInterval = 4
+    private static let calmBeforeWobble: TimeInterval = 60
+    private var criticalSeen: TimeInterval?
     private static let shakeDuration: TimeInterval = 0.6
     private static let shakeAmplitude: CGFloat = 6
     private static let shakeSwings = 3.0
@@ -253,15 +255,17 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         outlineMask = mask
     }
 
+    // One wobble when a state turns critical; another only after a minute without it. The demo wobbles on and on.
     private func updateShake() {
-        guard Self.demoShake || (!Alerts.muted && monitor.sample.alert >= 2) else {
-            // Only a running alarm is stopped: a single wobble asked for by `nudge` plays to its end.
-            if shakeCycle != nil { stopShake() }
-            return
+        if Self.demoShake {
+            guard shakeCycle == nil else { return }
+            shakeCycle = repeatingTimer(Self.shakePause) { $0.startBurst() }
+            startBurst()
+        } else if !Alerts.muted && monitor.sample.alert >= 2 {
+            let now = ProcessInfo.processInfo.systemUptime
+            if criticalSeen.map({ now - $0 > Self.calmBeforeWobble }) ?? true { startBurst() }
+            criticalSeen = now
         }
-        guard shakeCycle == nil else { return }
-        shakeCycle = repeatingTimer(Self.shakePause) { $0.startBurst() }
-        startBurst()
     }
 
     // One wobble as a reminder, also with alerts off: the user asked for what has just finished.

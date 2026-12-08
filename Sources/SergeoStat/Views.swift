@@ -7,7 +7,7 @@ let chartViolet=adaptive((0.7,0.61,1),(0.38,0.24,0.78))
 let chartGreen=adaptive((0.4,0.85,0.68),(0,0.46,0.32))
 // Grid lines, separators and tracks: light on dark backgrounds, dark on white glass.
 let hairline=Color.primary.opacity(0.09)
-// Warnings override the chosen text colour.
+// Warning tint for single values in the panel.
 func statusColor(_ level:Int, normal:Color) -> Color { level==2 ? adaptive((1,0.45,0.40),(0.72,0.04,0.04)) : level==1 ? adaptive((1,0.72,0.28),(0.62,0.33,0)) : normal }
 struct NotchShape: Shape {
     var radius:CGFloat=12
@@ -329,7 +329,8 @@ struct CompactView: View {
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
         .font(.system(size: 11, weight: .medium, design: .monospaced))
-        .foregroundStyle(statusColor(alerts ? sample.alert : 0, normal: barColor.ink(textColor)))
+        // Warnings do not recolour the bar: tinted text is hard to read there, above all on white glass.
+        .foregroundStyle(barColor.ink(textColor))
         .shadow(color: glows ? barColor.halo : .clear, radius: glows ? 2 : 0)
         .padding(.horizontal, (notchWidth > 0 ? 0 : 12) + flare + swell.width)
         .frame(height: height + swell.height)
