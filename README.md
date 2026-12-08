@@ -58,7 +58,7 @@ It needs the *Accessibility* permission to know where the menus are.
 
 The bar moves only when the menus of the app in front would be under it.
 
-**Coming from 2.21 or earlier,** do step 3 once. Those versions were signed differently every time, so macOS took each update for a new app. Releases from 2.22 on carry one signature, and the permission stays through updates.
+**Coming from 2.21 or earlier,** do step 3 once. Those versions were signed differently every time, so macOS took each update for a new app. Releases from 3.0 on carry one signature, and the permission stays through updates.
 
 ## AI limits: what each Mac needs
 
