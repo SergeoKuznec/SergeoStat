@@ -229,7 +229,6 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     }
 
     // The sign at the end of a bar that stepped aside: back to its usual place for a few seconds, then aside again.
-    private static let uncoverTime: TimeInterval = 5
     private var uncovering = false
     private var uncoverUntil: TimeInterval = 0
     private var uncoverTimer: Timer?
@@ -237,16 +236,20 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
 
     func uncover() {
         guard NSApp.modalWindow == nil else { return }
+        // A click on the countdown starts it over.
+        if uncovering { uncoverUntil = ProcessInfo.processInfo.systemUptime + CompactView.secondsAway; return updateCompact() }
         pinned = false
         fold()
         asideFrame = compactRest
         uncovering = true
-        uncoverUntil = ProcessInfo.processInfo.systemUptime + Self.uncoverTime
+        uncoverUntil = ProcessInfo.processInfo.systemUptime + CompactView.secondsAway
         uncoverTimer?.invalidate()
-        uncoverTimer = repeatingTimer(0.25) { widget in
+        uncoverTimer = repeatingTimer(0.05) { widget in
+            let left = widget.uncoverUntil - ProcessInfo.processInfo.systemUptime
+            // The ring runs down; once empty there is nothing more to draw.
+            if left > -0.1 { widget.updateCompact() }
             // Not back onto a cursor busy with an icon, nor away from under an open panel.
-            guard ProcessInfo.processInfo.systemUptime >= widget.uncoverUntil, !widget.isExpanded,
-                  !widget.mouseIsInside, !widget.mouseIsWhereBarStood else { return }
+            guard left <= 0, !widget.isExpanded, !widget.mouseIsInside, !widget.mouseIsWhereBarStood else { return }
             widget.endUncover()
             widget.updateCompact()
         }
@@ -334,6 +337,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
             root.uncoverSign = split < root.usualSplit
         }
         if notchWidth == 0 { root.uncoverSign = clearOfMenus != nil && movesWithMenus }
+        if uncovering { root.secondsBack = max(0, uncoverUntil - ProcessInfo.processInfo.systemUptime) }
         // The panel hangs centred under the bar. Where the screen edge would push it aside, the bar is even while it is open.
         if isExpanded && (root.fitted || root.split != nil) && notchWidth > 0 {
             let width = ExpandedView.width(neck: root.leftEar + notchWidth + root.rightEar, wide: wideFits && PanelLayout.current == .wide)

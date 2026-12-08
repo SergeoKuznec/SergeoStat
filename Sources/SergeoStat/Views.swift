@@ -174,6 +174,10 @@ struct CompactView: View {
     // A bar that has stepped aside ends in a sign: a click brings it back for a moment, to reach the icons under it.
     var uncoverSign = false
     var uncover: () -> Void = {}
+    // While it is back, the sign's place counts down to its stepping aside again.
+    var secondsBack: Double? = nil
+    static let secondsAway: Double = 5
+    private var hasSign: Bool { uncoverSign || secondsBack != nil }
     // For VoiceOver, which cannot click a spot on the bar.
     var openFolder: () -> Void = {}
     // For VoiceOver, which cannot hover: opens the panel pinned, so that it stays, or closes it.
@@ -307,10 +311,23 @@ struct CompactView: View {
 
     private static let signWidth: CGFloat = 21
     // Moves with the readings, so that the bar's end does not jump as the sign comes and goes.
-    private var signRoom: CGFloat { split != nil ? placement.sign : uncoverSign ? Self.signWidth : 0 }
+    private var signRoom: CGFloat { split != nil ? placement.sign : hasSign ? Self.signWidth : 0 }
+    @ViewBuilder private var sign: some View {
+        if let secondsBack {
+            ZStack {
+                Circle().stroke(Color.primary.opacity(0.2), lineWidth: 1.5)
+                Circle().trim(from: 0, to: max(0, min(1, secondsBack / Self.secondsAway)))
+                    .stroke(Color.primary.opacity(0.75), style: StrokeStyle(lineWidth: 1.5, lineCap: .round)).rotationEffect(.degrees(-90))
+                Text("\(Int(max(0, secondsBack).rounded(.up)))").font(.system(size: 8, weight: .semibold, design: .rounded))
+            }
+            .frame(width: 14, height: 14)
+        } else {
+            Image(systemName: "chevron.left.2").font(.system(size: 9, weight: .semibold)).opacity(0.65)
+        }
+    }
     // Where along a bar `width` wide a click means the sign; nil without one.
     func uncoverZone(width: CGFloat) -> ClosedRange<CGFloat>? {
-        uncoverSign ? max(0, width - swell.width - flare - signRoom - (notchWidth > 0 ? 0 : pillPadding))...width : nil
+        hasSign ? max(0, width - swell.width - flare - signRoom - (notchWidth > 0 ? 0 : pillPadding))...width : nil
     }
 
     // Where a moving bar has its readings: the two ears, and each reading's left edge counted from the notch's.
@@ -333,7 +350,7 @@ struct CompactView: View {
     var placement: Placement { glide ?? settled }
     // At rest: each side held against its outer end, spare room next to the notch.
     var settled: Placement {
-        var place = Placement(leftEar: ear(of: leftBlocks), rightEar: ear(of: rightBlocks), x: [:], sign: uncoverSign ? Self.signWidth : 0)
+        var place = Placement(leftEar: ear(of: leftBlocks), rightEar: ear(of: rightBlocks), x: [:], sign: hasSign ? Self.signWidth : 0)
         var x = earPadding - place.leftEar
         for block in leftBlocks { place.x[block] = x; x += width(of: block) + gap }
         x = notchWidth + place.rightEar - earPadding - (rightBlocks.contains(.folder) ? folderMargin : 0)
@@ -489,7 +506,7 @@ struct CompactView: View {
         }
         .padding(.trailing, signRoom)
         .overlay(alignment: .trailing) {
-            if signRoom > 0 { Image(systemName: "chevron.left.2").font(.system(size: 9, weight: .semibold)).frame(width: signRoom).opacity(0.65 * signRoom / Self.signWidth) }
+            if signRoom > 0 { sign.frame(width: signRoom).opacity(signRoom / Self.signWidth) }
         }
         .monospacedDigit()
         .lineLimit(1)
