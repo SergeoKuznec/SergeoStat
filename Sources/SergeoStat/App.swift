@@ -149,12 +149,33 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private var barColor: BarColor { keptBlack ? .black : .current }
     private var barOpacity: Double { keptBlack ? 1 : barColor.opacity }
 
+    // The arrangement now on screen, kept while the bar is in use.
+    private var shownSplit: Int?
+
+    // The split that hides the least of the menus; among equals the one nearest the usual arrangement.
+    private func split(for root: CompactView) -> Int {
+        let count = root.blocks.count
+        // Not under the cursor, nor under an open panel.
+        if let shownSplit, isExpanded || mouseIsInside { return min(shownSplit, count - 1) }
+        let notchLeft = headerCenter - notchWidth / 2 - screen.frame.minX
+        var candidate = root
+        let best = (0..<count).map { split -> (split: Int, hidden: CGFloat) in
+            candidate.split = split
+            // The wings of the flared style cover menus too.
+            let bar = (notchLeft - candidate.leftEar - candidate.flare)...(notchLeft + notchWidth + candidate.rightEar + candidate.flare)
+            return (split, MenuSpace.covered(MenuSpace.shared.menus, by: bar).rounded())
+        }.min { ($0.hidden, abs($0.split - root.usualSplit)) < ($1.hidden, abs($1.split - root.usualSplit)) }
+        shownSplit = best?.split ?? root.usualSplit
+        return shownSplit ?? 0
+    }
+
     private func updateCompact() {
         var root = CompactView(sample: monitor.sample, notchWidth: notchWidth, height: headerHeight, style: BarStyle.current, attached: isExpanded,
                                barColor: barColor, textColor: TextColor.current, showOffender: OffenderName.isShown,
                                alerts: !Alerts.muted, showPower: PowerReading.isShown)
         root.barOpacity = barOpacity
-        root.showTemperature = Extra.temperature.isOn
+        let builtIn = CGDisplayIsBuiltin(screen.displayID) != 0
+        root.showTemperature = Extra.temperature.isOnBar(builtIn: builtIn)
         root.showNetwork = Extra.network.isOn
         root.timerText = Countdown.shared.text
         root.awake = KeepAwake.shared.isOn
@@ -164,17 +185,20 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         root.tight = CompactBar.isOn && CGDisplayIsBuiltin(screen.displayID) != 0
         root.openFolder = { [weak header] in header?.cornerClicked?() }
         root.togglePanel = { [weak self] in self?.togglePin() }
-        if Extra.aiLimits.isOn && Extra.aiLimitsInBar.isOn {
+        if Extra.aiLimits.isOn && Extra.aiLimitsInBar.isOnBar(builtIn: builtIn) {
             // Only services with figures: an empty ring would be a permanent blank on a Mac without that tool.
             root.rings = AIService.allCases.compactMap { service in
                 AILimits.shared.usage[service].map { (service: service, used: $0.session?.used) }
             }
         }
+        if DynamicBar.isOn && notchWidth > 0 && CGDisplayIsBuiltin(screen.displayID) != 0 && !MenuSpace.shared.menus.isEmpty {
+            root.split = split(for: root)
+        }
         // The panel hangs centred under the bar. Where the screen edge would push it aside, the bar is even while it is open.
-        if isExpanded && root.fitted && notchWidth > 0 {
+        if isExpanded && (root.fitted || root.split != nil) && notchWidth > 0 {
             let width = ExpandedView.width(neck: root.leftEar + notchWidth + root.rightEar, wide: wideFits && PanelLayout.current == .wide)
             let middle = headerCenter + (root.rightEar - root.leftEar) / 2
-            if middle - width / 2 < screen.frame.minX || middle + width / 2 > screen.frame.maxX { root.fitted = false }
+            if middle - width / 2 < screen.frame.minX || middle + width / 2 > screen.frame.maxX { root.fitted = false;root.split = nil }
         }
         let host: DisplayHostingView<CompactView>
         if let existing = compactHost {
@@ -623,9 +647,17 @@ private extension NSScreen {
         KeepAwake.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
         AILimits.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
         AILimits.shared.apply()
+        MenuSpace.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
+        // Another app, another menu. Asked again a moment later: some apps build their menu after coming forward.
+        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didActivateApplicationNotification) {
+            guard DynamicBar.isOn else { return }
+            $0.later(0.15) { _ in MenuSpace.shared.refresh() }
+            $0.later(1.2) { _ in MenuSpace.shared.refresh() }
+        }
         // With alerts on, one wobble when a device's battery runs low, not again until it has been charged or reconnected.
         extras = monitor.$sample.sink { [weak self] sample in
             guard let self else { return }
+            if DynamicBar.isOn { MenuSpace.shared.refresh() }
             let low = Set(sample.devices.filter(\.isLow).map(\.name))
             let fresh = !low.subtracting(self.lowDevices).isEmpty
             self.lowDevices = low
@@ -909,8 +941,11 @@ private extension NSScreen {
         for (title, on, action, tip) in [("Black design", MainScreenBlack.isOn, #selector(toggleMainBlack), "The built-in screen stays black, whatever the bar colour"),
                                          ("Fitted bar", FittedBar.isOn, #selector(toggleFitted), "Beside the notch, each side is only as wide as what it shows"),
                                          ("Compact bar", CompactBar.isOn, #selector(toggleCompact), "Readings closer together, with pale lines between them"),
+                                         ("Dynamic bar", DynamicBar.isOn, #selector(toggleDynamic), "Readings move across the notch to stay off the menus. Needs Accessibility permission"),
                                          ("Bar only on this screen", MainScreenOnly.isOn, #selector(toggleMainOnly), "No bar on other monitors")] {
             let item=NSMenuItem(title:title,action:action,keyEquivalent:"");item.target=self;item.state=on ? .on:.off;item.toolTip=tip;mainMenu.addItem(item) }
+        if DynamicBar.isOn && !MenuSpace.isAllowed {
+            let allow=NSMenuItem(title:"Allow in Accessibility…",action:#selector(openAccessibility),keyEquivalent:"");allow.target=self;mainMenu.addItem(allow) }
         mainItem.submenu=mainMenu;menu.addItem(mainItem)
         let textItem=colorMenu("Text color",TextColor.allCases.map { ($0.title,$0.rawValue,$0.nsColor) },TextColor.current.rawValue,#selector(selectTextColor(_:)))
         // White glass always has dark text; with the main screen kept black, the choice still counts there.
@@ -952,7 +987,8 @@ private extension NSScreen {
         submenu.addItem(awake)
         submenu.addItem(folderMenu())
         submenu.addItem(.separator())
-        let readings: [(String, Extra)] = [("Chip temperature in bar", .temperature), ("Network speed in bar", .network),
+        let readings: [(String, Extra)] = [("Chip temperature in bar", .temperature), ("Chip temperature in bar, other monitors only", .temperatureElsewhere),
+                                           ("Network speed in bar", .network),
                                            ("Device batteries", .devices), ("Busiest apps in the last hour", .busiest)]
         for (title, extra) in readings {
             let entry = NSMenuItem(title: title, action: #selector(toggleExtra(_:)), keyEquivalent: "")
@@ -964,7 +1000,7 @@ private extension NSScreen {
         let limits = NSMenuItem(title: "AI limits (Claude, Codex, Kimi)", action: nil, keyEquivalent: "")
         limits.state = Extra.aiLimits.isOn ? .on : .off
         let limitsMenu = NSMenu()
-        for (title, extra) in [("Show in panel", Extra.aiLimits), ("Also in bar", .aiLimitsInBar)] {
+        for (title, extra) in [("Show in panel", Extra.aiLimits), ("Also in bar", .aiLimitsInBar), ("Also in bar, other monitors only", .aiLimitsElsewhere)] {
             // The bar rings need the limits to be read.
             let usable = extra == .aiLimits || Extra.aiLimits.isOn
             let entry = NSMenuItem(title: title, action: usable ? #selector(toggleExtra(_:)) : nil, keyEquivalent: "")
@@ -1003,6 +1039,16 @@ private extension NSScreen {
     @objc func selectBarColor(_ item:NSMenuItem) { if let color=(item.representedObject as? String).flatMap(BarColor.init) { BarColor.current=color;widgets.forEach { $0.refresh() } } }
     @objc func toggleFitted() { FittedBar.isOn.toggle();widgets.forEach { $0.refresh() } }
     @objc func toggleCompact() { CompactBar.isOn.toggle();widgets.forEach { $0.refresh() } }
+    @objc func toggleDynamic() {
+        DynamicBar.isOn.toggle()
+        if DynamicBar.isOn && !MenuSpace.isAllowed { MenuSpace.askToBeAllowed() }
+        MenuSpace.shared.refresh()
+        widgets.forEach { $0.refresh() }
+    }
+    @objc func openAccessibility() {
+        MenuSpace.askToBeAllowed()
+        if let page = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { NSWorkspace.shared.open(page) }
+    }
     @objc func toggleMainOnly() { MainScreenOnly.isOn.toggle();rebuild() }
     @objc func toggleMainBlack() { MainScreenBlack.isOn.toggle();widgets.forEach { $0.refresh() } }
     @objc func selectTextColor(_ item:NSMenuItem) { if let color=(item.representedObject as? String).flatMap(TextColor.init) { TextColor.current=color;widgets.forEach { $0.refresh() } } }

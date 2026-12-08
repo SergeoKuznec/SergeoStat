@@ -167,6 +167,8 @@ struct CompactView: View {
     var fitted = false
     // Readings closer together, parted by pale lines.
     var tight = false
+    // Around a notch, how many of the readings, in their order, stand left of it; nil: the fixed arrangement.
+    var split: Int?
     // 5 hour limits as rings between the folder sign and CPU; nil in a ring means no figure.
     var rings: [(service: AIService, used: Double?)] = []
     // For VoiceOver, which cannot click a spot on the bar.
@@ -243,7 +245,7 @@ struct CompactView: View {
     private var leftReadings: CGFloat { ringsWidth + cpuWidth + gap + gpuWidth + (temperatureText == nil ? 0 : gap + temperatureWidth) }
     private var rightReadings: CGFloat { ramWidth + (powerText == nil ? 0 : gap + powerWidth) + tailWidth }
     // The folder sign goes to the shorter side. A passing process name is not counted, so the sign does not jump with it.
-    private var folderOnRight: Bool { fitted && notchWidth > 0 && hasFolder && rightReadings < leftReadings }
+    private var folderOnRight: Bool { notchWidth > 0 && hasFolder && (split != nil || fitted && rightReadings < leftReadings) }
     private var leftWidth: CGFloat { (folderOnRight ? 0 : folderWidth) + leftReadings }
     private var rightWidth: CGFloat { rightReadings + (folderOnRight ? folderWidth : 0) + (offender.map { half + offenderWidth($0) } ?? 0) }
     private var folderSign: some View { Image(systemName: "folder.fill").font(.system(size: 11)).frame(width: Self.iconWidth).opacity(0.75) }
@@ -256,7 +258,7 @@ struct CompactView: View {
         guard hasFolder else { return nil }
         // On a notched screen the readings sit centred in their ear. A puffed up bar pushes them inwards.
         // A compact bar holds its readings against the outer end instead.
-        let ear = tight ? earPadding : folderOnRight ? (rightEar - rightWidth - rightMargin) / 2 : (leftEar - leftWidth - leftMargin) / 2
+        let ear = tight || split != nil ? earPadding : folderOnRight ? (rightEar - rightWidth - rightMargin) / 2 : (leftEar - leftWidth - leftMargin) / 2
         let reach = swell.width + flare + (notchWidth > 0 ? ear : pillPadding) + folderMargin + Self.iconWidth + half
         return folderOnRight ? (width - reach)...width : 0...reach
     }
@@ -296,8 +298,86 @@ struct CompactView: View {
     // The offender sits in the right ear, next to the shorter text, to keep that shared width small.
     private var leftNeed: CGFloat { leftWidth + leftMargin + leftSpare }
     private var rightNeed: CGFloat { rightWidth + rightMargin + rightSpare }
-    var leftEar: CGFloat { 2 * earPadding + (fitted ? leftNeed : max(leftNeed, rightNeed)) }
-    var rightEar: CGFloat { 2 * earPadding + (fitted ? rightNeed : max(leftNeed, rightNeed)) }
+    var leftEar: CGFloat { split != nil ? ear(of: leftBlocks) : 2 * earPadding + (fitted ? leftNeed : max(leftNeed, rightNeed)) }
+    var rightEar: CGFloat { split != nil ? ear(of: rightBlocks) : 2 * earPadding + (fitted ? rightNeed : max(leftNeed, rightNeed)) }
+
+    // The readings one by one, for a bar that moves them across the notch.
+    enum Block: Hashable { case rings, cpu, gpu, temperature, ram, power, network, timer, awake, battery, offender, folder }
+    var blocks: [Block] {
+        var all: [Block] = rings.isEmpty ? [] : [.rings]
+        all += [.cpu, .gpu]
+        if temperatureText != nil { all.append(.temperature) }
+        all.append(.ram)
+        if powerText != nil { all.append(.power) }
+        if networkText != nil { all.append(.network) }
+        if timerText != nil { all.append(.timer) }
+        if awake { all.append(.awake) }
+        if lowDevice { all.append(.battery) }
+        if offender != nil { all.append(.offender) }
+        if hasFolder { all.append(.folder) }
+        return all
+    }
+    // As the fixed arrangement has it: everything before RAM is on the left.
+    var usualSplit: Int { blocks.firstIndex(of: .ram) ?? 0 }
+    private var leftBlocks: [Block] { Array(blocks.prefix(split ?? usualSplit)) }
+    private var rightBlocks: [Block] { Array(blocks.dropFirst(split ?? usualSplit)) }
+    private func width(of block: Block) -> CGFloat {
+        switch block {
+        case .rings: ringsWidth - gap
+        case .cpu: cpuWidth
+        case .gpu: gpuWidth
+        case .temperature: temperatureWidth
+        case .ram: ramWidth
+        case .power: powerWidth
+        case .network: networkWidth
+        case .timer: timerWidth
+        case .awake, .battery, .folder: Self.iconWidth
+        case .offender: offender.map { offenderWidth($0) } ?? 0
+        }
+    }
+    // Room kept for a third digit, next to the notch.
+    private func spare(of block: Block) -> CGFloat {
+        guard tight else { return 0 }
+        return switch block {
+        case .cpu: spare(cpuWidth, "CPU 100%")
+        case .gpu: spare(gpuWidth, "GPU 100%")
+        case .power: spare(powerWidth, "100 W")
+        default: 0
+        }
+    }
+    private func ear(of side: [Block]) -> CGFloat {
+        let readings = side.reduce(0) { $0 + width(of: $1) + spare(of: $1) } + gap * CGFloat(max(0, side.count - 1))
+        return 2 * earPadding + readings + (side.contains(.folder) ? folderMargin : 0)
+    }
+    @ViewBuilder private func view(of block: Block) -> some View {
+        switch block {
+        case .rings: ringRow
+        case .cpu: Text(cpuText).frame(width: cpuWidth, alignment: tight ? .trailing : .center)
+        case .gpu: Text(gpuText).frame(width: gpuWidth, alignment: tight ? .leading : .center)
+        case .temperature: if let temperatureText { faint(temperatureText, temperatureWidth) }
+        case .ram: Text(ramText).frame(width: ramWidth, alignment: tight ? .trailing : .center)
+        case .power: if let powerText { Text(powerText).frame(width: powerWidth, alignment: tight ? .leading : .center) }
+        case .network: if let networkText { faint(networkText, networkWidth) }
+        case .timer: if let timerText { Text(timerText).frame(width: timerWidth) }
+        case .awake: icon("cup.and.saucer.fill")
+        case .battery: icon("battery.25percent")
+        case .offender: if let offender { offenderText(offender) }
+        case .folder: folderSign
+        }
+    }
+    private func row(_ side: [Block]) -> some View {
+        HStack(spacing: half) {
+            ForEach(Array(side.enumerated()), id: \.element) { index, block in
+                view(of: block)
+                    .padding(.leading, index == 0 ? 0 : half)
+                    .overlay(alignment: .leading) {
+                        // Between text readings only; the rings and the signs part themselves.
+                        if index > 0 && [.gpu, .temperature, .ram, .power].contains(block) && side[index - 1] != .rings { divider }
+                    }
+            }
+        }
+        .padding(side.contains(.folder) ? .trailing : [], folderMargin)
+    }
 
     // A pale upright line in the middle of the gap before a reading; drawn over it, so it takes no room of its own.
     private var divider: some View {
@@ -314,7 +394,11 @@ struct CompactView: View {
 
     var body: some View {
         HStack(spacing: notchWidth > 0 ? 0 : tight ? 4 : 8) {
-            if notchWidth > 0 {
+            if notchWidth > 0 && split != nil {
+                row(leftBlocks).padding(.leading, earPadding).frame(width: leftEar, alignment: .leading)
+                Color.clear.frame(width: notchWidth)
+                row(rightBlocks).padding(.trailing, earPadding).frame(width: rightEar, alignment: .trailing)
+            } else if notchWidth > 0 {
                 HStack(spacing: half) {
                     if hasFolder && !folderOnRight { folderSign.padding(.trailing, half) }
                     if !rings.isEmpty { ringRow.padding(.trailing, half) }

@@ -465,7 +465,7 @@ final class Monitor: ObservableObject, @unchecked Sendable {
         let totals = !justExpanded
         if totals { latest = collector.collect() }
         // The open panel always shows it; the closed bar only when asked to, so otherwise the sensor is left alone.
-        if expanded || (totals && Extra.temperature.isOn) { let value = ns_temperature(); latest.temperature = value > 0 ? value : nil }
+        if expanded || (totals && (Extra.temperature.isOn || Extra.temperatureElsewhere.isOn)) { let value = ns_temperature(); latest.temperature = value > 0 ? value : nil }
         let now = ProcessInfo.processInfo.systemUptime
         let interval = (expanded || (latest.alert > 0 && !Alerts.muted && OffenderName.isShown)) ? 2.9 : 9.5
         let listProcesses = justExpanded || now - lastProcesses >= interval

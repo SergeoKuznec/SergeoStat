@@ -7,8 +7,26 @@ import IOKit.pwr_mgt
 enum Extra: String {
     case temperature = "showTemperature", network = "showNetwork", devices = "showDevices", busiest = "showBusiest"
     case aiLimits = "showAILimits", aiLimitsInBar = "showAILimitsInBar"
+    // The bar choices again, for every screen but the Mac's built-in one.
+    case temperatureElsewhere = "showTemperatureElsewhere", aiLimitsElsewhere = "showAILimitsElsewhere"
     var isOn: Bool { UserDefaults.standard.object(forKey: rawValue) as? Bool ?? (self == .devices) }
-    func toggle() { UserDefaults.standard.set(!isOn, forKey: rawValue) }
+    // "Everywhere" and "other screens only" are one choice: ticking either unticks the other.
+    private var partner: Extra? {
+        switch self {
+        case .temperature: .temperatureElsewhere
+        case .temperatureElsewhere: .temperature
+        case .aiLimitsInBar: .aiLimitsElsewhere
+        case .aiLimitsElsewhere: .aiLimitsInBar
+        default: nil
+        }
+    }
+    func toggle() {
+        let on = !isOn
+        UserDefaults.standard.set(on, forKey: rawValue)
+        if on, let partner { UserDefaults.standard.set(false, forKey: partner.rawValue) }
+    }
+    // Whether the bar of one screen shows the reading this choice and its "elsewhere" twin stand for.
+    func isOnBar(builtIn: Bool) -> Bool { isOn || !builtIn && partner?.isOn == true }
 }
 
 // MARK: - Folder shortcuts
