@@ -31,7 +31,10 @@ enum DynamicBar {
             reset.arguments = ["reset", "Accessibility", id]
             reset.standardOutput = FileHandle.nullDevice
             reset.standardError = FileHandle.nullDevice
-            if (try? reset.run()) != nil { reset.waitUntilExit() }
+            let finished = DispatchSemaphore(value: 0)
+            reset.terminationHandler = { _ in finished.signal() }
+            // Waited for, so that the request below meets the clean slate; never for long, this is the main thread.
+            if (try? reset.run()) != nil && finished.wait(timeout: .now() + 3) != .success { reset.terminate() }
         }
         // Shows the system's request and puts the app in the list.
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)

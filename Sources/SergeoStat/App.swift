@@ -237,23 +237,28 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     func uncover() {
         guard NSApp.modalWindow == nil else { return }
         // A click on the countdown starts it over.
-        if uncovering { uncoverUntil = ProcessInfo.processInfo.systemUptime + CompactView.secondsAway; return updateCompact() }
+        if uncovering { uncoverUntil = ProcessInfo.processInfo.systemUptime + CompactView.secondsAway; watchUncover(every: 0.05); return updateCompact() }
         pinned = false
         fold()
         asideFrame = compactRest
         uncovering = true
         uncoverUntil = ProcessInfo.processInfo.systemUptime + CompactView.secondsAway
+        watchUncover(every: 0.05)
+        updateCompact()
+    }
+
+    private func watchUncover(every interval: TimeInterval) {
         uncoverTimer?.invalidate()
-        uncoverTimer = repeatingTimer(0.05) { widget in
+        uncoverTimer = repeatingTimer(interval) { widget in
             let left = widget.uncoverUntil - ProcessInfo.processInfo.systemUptime
-            // The ring runs down; once empty there is nothing more to draw.
+            // The ring runs down; once empty there is nothing more to draw, only a cursor to wait out.
             if left > -0.1 { widget.updateCompact() }
+            else if interval < 0.2 { return widget.watchUncover(every: 0.25) }
             // Not back onto a cursor busy with an icon, nor away from under an open panel.
             guard left <= 0, !widget.isExpanded, !widget.mouseIsInside, !widget.mouseIsWhereBarStood else { return }
             widget.endUncover()
             widget.updateCompact()
         }
-        updateCompact()
     }
 
     private func endUncover() {
@@ -796,7 +801,9 @@ private extension NSScreen {
 
     // The dynamic bar stands still until allowed: said at every launch for as long as that is so.
     private func askForMenus() {
-        guard DynamicBar.isOn, !MenuSpace.isAllowed, !confirming, NSApp.modalWindow == nil else { return }
+        guard DynamicBar.isOn, !MenuSpace.isAllowed else { return }
+        // Not over another dialog: asked once that is gone.
+        guard !confirming, NSApp.modalWindow == nil else { return later(30) { $0.askForMenus() } }
         let alert = NSAlert()
         alert.messageText = "The dynamic bar needs your permission"
         alert.informativeText = "To stay off the menus, SergeoStat has to know where they are. Choose Open Settings, then turn SergeoStat on in the list."
