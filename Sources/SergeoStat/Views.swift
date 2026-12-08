@@ -161,8 +161,10 @@ struct CompactView: View {
     var timerText: String? = nil
     var awake = false
     var showDevices = false
-    // A sign left of CPU that opens one chosen folder.
+    // A sign left of CPU that opens one chosen folder; on a fitted bar it may sit at the right end instead.
     var hasFolder = false
+    // Around a notch, each side only as wide as what it holds.
+    var fitted = false
     // 5 hour limits as rings between the folder sign and CPU; nil in a ring means no figure.
     var rings: [(service: AIService, used: Double?)] = []
     // For VoiceOver, which cannot click a spot on the bar.
@@ -225,14 +227,20 @@ struct CompactView: View {
     private var ringRow: some View {
         HStack(spacing: 4) { ForEach(rings, id: \.service) { UsageRing(service: $0.service, used: $0.used, size: ringSize) } }
     }
-    private var leftWidth: CGFloat { folderWidth + ringsWidth + cpuWidth + 8 + gpuWidth + (temperatureText == nil ? 0 : 8 + temperatureWidth) }
+    private var leftReadings: CGFloat { ringsWidth + cpuWidth + 8 + gpuWidth + (temperatureText == nil ? 0 : 8 + temperatureWidth) }
+    private var rightReadings: CGFloat { ramWidth + (powerText == nil ? 0 : 8 + powerWidth) + tailWidth }
+    // The folder sign goes to the shorter side. A passing process name is not counted, so the sign does not jump with it.
+    private var folderOnRight: Bool { fitted && notchWidth > 0 && hasFolder && rightReadings < leftReadings }
+    private var leftWidth: CGFloat { (folderOnRight ? 0 : folderWidth) + leftReadings }
+    private var rightWidth: CGFloat { rightReadings + (folderOnRight ? folderWidth : 0) + (offender.map { 4 + offenderWidth($0) } ?? 0) }
     private var folderSign: some View { Image(systemName: "folder.fill").font(.system(size: 11)).frame(width: Self.iconWidth).opacity(0.75) }
-    // How far from the bar's left edge a click means the folder; 0 without one.
-    var folderZone: CGFloat {
-        guard hasFolder else { return 0 }
-        // On a notched screen the left readings sit centred in their ear. A puffed up bar pushes them right.
-        let start = swell.width + (notchWidth > 0 ? flare + (earWidth - leftWidth) / 2 : flare + 12)
-        return start + Self.iconWidth + 4
+    // Where along a bar `width` wide a click means the folder; nil without one.
+    func folderZone(width: CGFloat) -> ClosedRange<CGFloat>? {
+        guard hasFolder else { return nil }
+        // On a notched screen the readings sit centred in their ear. A puffed up bar pushes them inwards.
+        let ear = folderOnRight ? (rightEar - rightWidth) / 2 : (leftEar - leftWidth) / 2
+        let reach = swell.width + flare + (notchWidth > 0 ? ear : 12) + Self.iconWidth + 4
+        return folderOnRight ? (width - reach)...width : 0...reach
     }
     // Width of the right-hand extras with the gaps before them.
     private var tailWidth: CGFloat {
@@ -266,13 +274,10 @@ struct CompactView: View {
         return parts
     }
 
-    // Both ears share one width so the bar stays centred on the notch, in line with the panel below.
+    // Unless fitted, both ears share one width so the bar stays centred on the notch, in line with the panel below.
     // The offender sits in the right ear, next to the shorter text, to keep that shared width small.
-    var earWidth: CGFloat {
-        let left = leftWidth
-        let right = ramWidth + (powerText == nil ? 0 : 8 + powerWidth) + tailWidth + (offender.map { 4 + offenderWidth($0) } ?? 0)
-        return 2 * Self.earPadding + max(left, right)
-    }
+    var leftEar: CGFloat { 2 * Self.earPadding + (fitted ? leftWidth : max(leftWidth, rightWidth)) }
+    var rightEar: CGFloat { 2 * Self.earPadding + (fitted ? rightWidth : max(leftWidth, rightWidth)) }
 
     private func offenderText(_ process: ProcessSample) -> some View {
         Text(process.name).truncationMode(.tail).frame(width: offenderWidth(process))
@@ -282,21 +287,22 @@ struct CompactView: View {
         HStack(spacing: notchWidth > 0 ? 0 : 8) {
             if notchWidth > 0 {
                 HStack(spacing: 4) {
-                    if hasFolder { folderSign.padding(.trailing, 4) }
+                    if hasFolder && !folderOnRight { folderSign.padding(.trailing, 4) }
                     if !rings.isEmpty { ringRow.padding(.trailing, 4) }
                     Text(cpuText).frame(width: cpuWidth)
                     Text(gpuText).frame(width: gpuWidth).padding(.leading, 4)
                     if let temperatureText { faint(temperatureText, temperatureWidth).padding(.leading, 4) }
                 }
-                .frame(width: earWidth)
+                .frame(width: leftEar)
                 Color.clear.frame(width: notchWidth)
                 HStack(spacing: 4) {
                     Text(ramText).frame(width: ramWidth)
                     if let powerText { Text(powerText).frame(width: powerWidth).padding(.leading, 4) }
                     tail.padding(.leading, 4)
                     if let offender { offenderText(offender) }
+                    if folderOnRight { folderSign.padding(.leading, 4) }
                 }
-                .frame(width: earWidth)
+                .frame(width: rightEar)
             } else {
                 if hasFolder { folderSign }
                 if !rings.isEmpty { ringRow }
@@ -394,7 +400,6 @@ struct ExpandedView: View {
     private var opacity: Double { barOpacity ?? barColor.defaultOpacity }
     var textColor = TextColor.white
     var alerts = true
-    var showTemperature = false
     var showDevices = false
     var showBusiest = false
     var showAILimits = false
@@ -504,7 +509,7 @@ struct ExpandedView: View {
     }
     private var hint:some View { Text("Process CPU: 100% = one core · GPU: share of time per interval · click a row for Activity Monitor, × to close").font(.system(size:9)).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true) }
     private var networkDisk:some View { VStack(alignment:.leading,spacing:9) { HStack { detail("Network ↓ / ↑","\(rate(sample.received)) / \(rate(sample.sent))");Spacer();detail("Disk · free / total","\(bytes(sample.diskFree)) / \(bytes(sample.diskTotal))") };SpeedTestRow(ink:ink) } }
-    private var loadUptime:some View { HStack { detail("Load average",sample.load.map { String(format:"%.2f",$0) }.joined(separator:" · "));Spacer();if showTemperature,let value=sample.temperature { detail("Chip temp · CPU + GPU","\(Int(value.rounded()))°C");Spacer() };detail("Uptime",uptime(sample.uptime)) } }
+    private var loadUptime:some View { HStack { detail("Load average",sample.load.map { String(format:"%.2f",$0) }.joined(separator:" · "));Spacer();if let value=sample.temperature { detail("Chip temp · CPU + GPU","\(Int(value.rounded()))°C");Spacer() };detail("Uptime",uptime(sample.uptime)) } }
     private var power:some View { HStack { if let battery=sample.battery { detail(sample.power=="AC power" ? "Battery · AC power":"Battery","\(battery)%") } else { Text("Power: no battery").font(.system(size:10)).foregroundStyle(muted) };if let input=sample.powerIn { Spacer();detail("From charger",watts(input)+(sample.adapterWatts.map { " of \($0) W" } ?? "")) };if let use=sample.powerUse { Spacer();detail("Mac uses",watts(use)) };Spacer();Text(sample.date,style:.time).font(.system(size:10,design:.monospaced)).foregroundStyle(muted) } }
     // Which copy is running, quietly at the foot of the panel. Nothing when run outside the app bundle.
     @ViewBuilder private var version: some View { if let number = Updater.currentVersion { Text("SergeoStat \(number)").font(.system(size: 9)).foregroundStyle(muted) } }

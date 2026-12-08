@@ -79,6 +79,29 @@ func adaptive(_ dark: (Double, Double, Double), _ light: (Double, Double, Double
 }
 
 // Keeps the Mac's own screen black, to match its notch, while other monitors take the chosen bar colour.
+// Each side of the notch only as wide as what it holds, instead of two equal sides.
+enum FittedBar {
+    private static let key = "fittedBar"
+    static var isOn: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+}
+
+// The bar on the main screen alone. Without a built-in screen (lid closed, desktop Mac) it is the main display of
+// macOS, which NSScreen lists first, so the bar never vanishes.
+enum MainScreenOnly {
+    private static let key = "mainScreenOnly"
+    static var isOn: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+    static func pick<Screen>(_ screens: [Screen], isBuiltIn: (Screen) -> Bool) -> [Screen] {
+        guard isOn else { return screens }
+        return screens.first(where: isBuiltIn).map { [$0] } ?? Array(screens.prefix(1))
+    }
+}
+
 enum MainScreenBlack {
     private static let key = "mainScreenBlack"
     static var isOn: Bool {

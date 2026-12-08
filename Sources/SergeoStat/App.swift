@@ -9,8 +9,8 @@ final class FloatingPanel: NSPanel {
 }
 final class TrackingView: NSView {
     var entered:(()->Void)?;var exited:(()->Void)?;var clicked:(()->Void)?;var menuProvider:(()->NSMenu)?
-    // Clicks left of `corner` have a meaning of their own.
-    var corner:CGFloat=0;var cornerClicked:(()->Void)?
+    // Clicks within `cornerZone` have a meaning of their own.
+    var cornerZone:ClosedRange<CGFloat>?;var cornerClicked:(()->Void)?
     var menuOpening:(()->Void)?
     // Curved wings at the sides are decoration: hover and left clicks count only between them. The menu opens anywhere.
     var sideInset:CGFloat=0 { didSet { if sideInset != oldValue { updateTrackingAreas() } } }
@@ -20,7 +20,7 @@ final class TrackingView: NSView {
     override func acceptsFirstMouse(for event:NSEvent?)->Bool { true }
     override func mouseEntered(with event:NSEvent) { entered?() }
     override func mouseExited(with event:NSEvent) { exited?() }
-    override func mouseDown(with event:NSEvent) { let point=convert(event.locationInWindow,from:nil);guard sideInset == 0 || activeRect.contains(point) else { return };if point.x < corner { cornerClicked?() } else { clicked?() } }
+    override func mouseDown(with event:NSEvent) { let point=convert(event.locationInWindow,from:nil);guard sideInset == 0 || activeRect.contains(point) else { return };if cornerZone?.contains(point.x) == true { cornerClicked?() } else { clicked?() } }
     override func rightMouseDown(with event:NSEvent) { if let menu=menuProvider?() { menuOpening?();NSMenu.popUpContextMenu(menu,with:event,for:self) } }
 }
 // Let AppKit route compact clicks to its tracking container.
@@ -158,6 +158,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         root.awake = KeepAwake.shared.isOn
         root.showDevices = Extra.devices.isOn
         root.hasFolder = FolderShortcuts.barSlot != nil
+        root.fitted = FittedBar.isOn
         root.openFolder = { [weak header] in header?.cornerClicked?() }
         root.togglePanel = { [weak self] in self?.togglePin() }
         if Extra.aiLimits.isOn && Extra.aiLimitsInBar.isOn {
@@ -165,6 +166,12 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
             root.rings = AIService.allCases.compactMap { service in
                 AILimits.shared.usage[service].map { (service: service, used: $0.session?.used) }
             }
+        }
+        // The panel hangs centred under the bar. Where the screen edge would push it aside, the bar is even while it is open.
+        if isExpanded && root.fitted && notchWidth > 0 {
+            let width = ExpandedView.width(neck: root.leftEar + notchWidth + root.rightEar, wide: wideFits && PanelLayout.current == .wide)
+            let middle = headerCenter + (root.rightEar - root.leftEar) / 2
+            if middle - width / 2 < screen.frame.minX || middle + width / 2 > screen.frame.maxX { root.fitted = false }
         }
         let host: DisplayHostingView<CompactView>
         if let existing = compactHost {
@@ -181,7 +188,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
             host.frame = NSRect(origin: .zero, size: size)
         }
         // Ears differ in width, so anchor by the left one to keep the gap on the real notch.
-        let x = notchWidth > 0 ? headerCenter - notchWidth / 2 - root.earWidth - root.flare : headerCenter - size.width / 2
+        let x = notchWidth > 0 ? headerCenter - notchWidth / 2 - root.leftEar - root.flare : headerCenter - size.width / 2
         compactRest = NSRect(x: x.rounded(), y: screen.frame.maxY - size.height, width: size.width, height: size.height)
         var joined = root
         if isExpanded {
@@ -208,7 +215,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         }
         if host.frame.size != size { host.frame = NSRect(origin: .zero, size: size) }
         view.swell = swell
-        header.corner = view.folderZone
+        header.cornerZone = view.folderZone(width: size.width)
         glaze(&compactGlass, in: header, shape: view.outline, size: size, on: view.barColor.blurs(opacity: barOpacity), light: view.barColor.isLight, density: view.barColor.density(opacity: barOpacity))
         place(compact, NSRect(x: compactRest.minX - swell.width + shakeOffset, y: compactRest.maxY - size.height,
                               width: size.width, height: size.height))
@@ -363,7 +370,6 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
                                 // Deferred: switching replaces the view whose button is still handling the click.
                                 toggleLayout: { [weak self] in DispatchQueue.main.async { self?.toggleLayout?() } })
         root.barOpacity = barOpacity
-        root.showTemperature = Extra.temperature.isOn
         root.showDevices = Extra.devices.isOn
         root.showBusiest = Extra.busiest.isOn
         root.showAILimits = Extra.aiLimits.isOn
@@ -738,7 +744,7 @@ private extension NSScreen {
         guard !confirming else { return scheduleRebuild() }
         closeWidgets()
         guard restoreTimer == nil else { return }
-        widgets = NSScreen.screens.map { screen in
+        widgets = MainScreenOnly.pick(NSScreen.screens) { CGDisplayIsBuiltin($0.displayID) != 0 }.map { screen in
             let widget = ScreenWidget(screen: screen, monitor: monitor)
             widget.menuProvider = { [weak self] in self?.menu() ?? NSMenu() }
             widget.toggleLayout = { [weak self] in self?.setLayout(PanelLayout.current == .wide ? .vertical : .wide) }
@@ -894,7 +900,12 @@ private extension NSScreen {
         styleItem.submenu=styleMenu;menu.addItem(styleItem)
         let barItem=colorMenu("Bar color",BarColor.allCases.map { ($0.title,$0.rawValue,$0.nsColor) },BarColor.current.rawValue,#selector(selectBarColor(_:)))
         barItem.submenu?.addItem(.separator());barItem.submenu?.addItem(opacityMenu());menu.addItem(barItem)
-        let mainBlack=NSMenuItem(title:"Main screen black design",action:#selector(toggleMainBlack),keyEquivalent:"");mainBlack.target=self;mainBlack.state=MainScreenBlack.isOn ? .on:.off;menu.addItem(mainBlack)
+        let mainItem=NSMenuItem(title:"Main display",action:nil,keyEquivalent:"");let mainMenu=NSMenu()
+        for (title, on, action, tip) in [("Black design", MainScreenBlack.isOn, #selector(toggleMainBlack), "The built-in screen stays black, whatever the bar colour"),
+                                         ("Fitted bar", FittedBar.isOn, #selector(toggleFitted), "Beside the notch, each side is only as wide as what it shows"),
+                                         ("Bar only on this screen", MainScreenOnly.isOn, #selector(toggleMainOnly), "No bar on other monitors")] {
+            let item=NSMenuItem(title:title,action:action,keyEquivalent:"");item.target=self;item.state=on ? .on:.off;item.toolTip=tip;mainMenu.addItem(item) }
+        mainItem.submenu=mainMenu;menu.addItem(mainItem)
         let textItem=colorMenu("Text color",TextColor.allCases.map { ($0.title,$0.rawValue,$0.nsColor) },TextColor.current.rawValue,#selector(selectTextColor(_:)))
         // White glass always has dark text; with the main screen kept black, the choice still counts there.
         if BarColor.current.isLight && !MainScreenBlack.isOn { textItem.submenu=nil }
@@ -935,7 +946,7 @@ private extension NSScreen {
         submenu.addItem(awake)
         submenu.addItem(folderMenu())
         submenu.addItem(.separator())
-        let readings: [(String, Extra)] = [("Chip temperature", .temperature), ("Network speed in bar", .network),
+        let readings: [(String, Extra)] = [("Chip temperature in bar", .temperature), ("Network speed in bar", .network),
                                            ("Device batteries", .devices), ("Busiest apps in the last hour", .busiest)]
         for (title, extra) in readings {
             let entry = NSMenuItem(title: title, action: #selector(toggleExtra(_:)), keyEquivalent: "")
@@ -984,6 +995,8 @@ private extension NSScreen {
         parent.submenu=submenu;return parent
     }
     @objc func selectBarColor(_ item:NSMenuItem) { if let color=(item.representedObject as? String).flatMap(BarColor.init) { BarColor.current=color;widgets.forEach { $0.refresh() } } }
+    @objc func toggleFitted() { FittedBar.isOn.toggle();widgets.forEach { $0.refresh() } }
+    @objc func toggleMainOnly() { MainScreenOnly.isOn.toggle();rebuild() }
     @objc func toggleMainBlack() { MainScreenBlack.isOn.toggle();widgets.forEach { $0.refresh() } }
     @objc func selectTextColor(_ item:NSMenuItem) { if let color=(item.representedObject as? String).flatMap(TextColor.init) { TextColor.current=color;widgets.forEach { $0.refresh() } } }
     @objc func toggleAlerts() { Alerts.muted.toggle();widgets.forEach { $0.refresh() } }
