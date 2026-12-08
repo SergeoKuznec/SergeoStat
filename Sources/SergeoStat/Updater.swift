@@ -27,6 +27,11 @@ enum Updater {
         get { UserDefaults.standard.object(forKey: automaticKey) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: automaticKey) }
     }
+    private static let silentKey = "autoUpdateInstall"
+    static var installsAutomatically: Bool {
+        get { UserDefaults.standard.bool(forKey: silentKey) }
+        set { UserDefaults.standard.set(newValue, forKey: silentKey) }
+    }
     // The version already announced in a dialog; the menu keeps offering it afterwards.
     private static let announcedKey = "updateAnnounced"
     static var announced: String? {
@@ -107,7 +112,8 @@ enum Updater {
     }
 
     // Downloads, verifies and puts the new app where `bundle` is. The old one stays untouched on any failure.
-    static func install(_ update: Update, over bundle: URL) async throws {
+    // `wanted` is asked once more just before the swap: the download takes long enough for a change of mind.
+    static func install(_ update: Update, over bundle: URL, wanted: @MainActor () -> Bool = { true }) async throws {
         let files = FileManager.default
         guard bundle.pathExtension == "app", !bundle.path.contains("/AppTranslocation/"),
               files.isWritableFile(atPath: bundle.deletingLastPathComponent().path) else {
@@ -132,6 +138,7 @@ enum Updater {
             throw UpdateError("The download is not SergeoStat \(update.version).")
         }
         try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
+        guard await wanted() else { throw CancellationError() }
         _ = try files.replaceItemAt(bundle, withItemAt: app)
     }
 

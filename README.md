@@ -27,7 +27,7 @@ A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RA
   - *Black design*: it stays black, to match its notch, and other monitors use the chosen bar colour. Unticked, all screens look the same.
   - *Fitted bar*: beside the notch, each side of the bar is only as wide as what it shows, with no empty space, and the folder sign moves to the shorter side. Screens without a notch are fitted already.
   - *Compact bar*: readings closer together, parted by pale upright lines, and narrower wings in the flared style.
-  - *Dynamic bar* (glides there in about a second): the bar keeps off the menus of the app in front. Beside a notch the readings move across it, keeping their order; without a notch the whole bar steps to the right. When there is not room enough, it covers the icons on the right rather than the menus. It moves on the built-in screen, or on the main monitor of a Mac that has none. macOS shows menu positions only to apps allowed under *Privacy & Security → Accessibility*, so ticking it asks for that. SergeoStat reads nothing but where the menu titles stand. The app is not notarized, so after an update macOS may stop honouring the permission: remove SergeoStat from that list and add it again.
+  - *Dynamic bar* (glides there in about a second): the bar keeps off the menus of the app in front. Beside a notch the readings move across it, keeping their order; without a notch the whole bar steps to the right. When there is not room enough, it covers the icons on the right rather than the menus. It moves on the built-in screen, or on the main monitor of a Mac that has none. While the bar stands aside, a `<<` sign at its end brings it back for five seconds, so that the icons under it can be reached. macOS shows menu positions only to apps allowed under *Privacy & Security → Accessibility*, so ticking it asks for that. SergeoStat reads nothing but where the menu titles stand. [If the bar does not move](#the-dynamic-bar-does-not-move).
   - *Bar only on this screen*: no bar on other monitors. With the lid closed it moves to the main display.
 - Text colour (right-click → *Text color*): white by default, or light gray, green, mint, cyan, blue, lavender.
 - Speed check under the network readings: *Check speed* measures download and upload with macOS's `networkQuality` and shows the last result with its time. If the panel is closed when the check ends, the bar wobbles once. Download is measured first and shows at once, then upload; each takes about 15 seconds. It transfers a lot of data (more on a faster line), so avoid it on a metered connection.
@@ -44,8 +44,21 @@ A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RA
 - Quiet if you like (right-click → *No alerts*): the bar keeps its colours and does not move, apart from the wobbles you ask for: after a speed check or a timer. The warning wobble and tint and the process name in the bar work only with *No alerts* turned off.
 - Optional name of the heaviest process next to RAM during a warning (right-click → *Process name in bar on warnings*). `WindowServer` and `kernel_task` are never named, since they cannot be quit. Off by default, because it widens the bar over menu bar icons.
 - Warnings under load: the bar keeps its text colour. When a state turns critical (critical memory pressure, serious thermal state, or CPU above 85% on average) it wobbles and puffs up once, and not again until a minute has passed without it. The panel tints the *Thermal* value. The wobble respects *Reduce motion*.
-- Updates: shortly after launch and every six hours the app asks GitHub for the latest release. A new one is announced once and stays in the right-click menu (*Update to …*); with your click the app downloads it, checks the project's signature, replaces itself and restarts. *Check for updates automatically* turns the checking off.
+- Updates: shortly after launch and every six hours the app asks GitHub for the latest release. A new one is announced once and stays in the right-click menu (*Update to …*); with your click the app downloads it, checks the project's signature, replaces itself and restarts. *Check for updates automatically* turns the checking off. With *Install updates automatically* (off unless you tick it) a new version installs itself and restarts the app without asking, at a moment it is not in use: the panel closed, no timer, speed check or *Keep Mac awake* running. A restart starts *Busiest apps* counting afresh.
 - Native AppKit + SwiftUI, no third-party dependencies, no `sudo`. It connects to the network only for that update check and download (GitHub) and for a speed check you start yourself (Apple).
+
+## The dynamic bar does not move
+
+It needs the *Accessibility* permission to know where the menus are.
+
+1. Right-click the bar → **Main display**. **Dynamic bar** should be ticked.
+2. If you see **Allow in Accessibility…**, choose it and turn SergeoStat on.
+3. If SergeoStat is already on in that list but the menu still offers **Allow in Accessibility…**: select it in the list, remove it with **−**, then add it again with **+**.
+4. Switch to another app and keep the pointer off the bar. The menu should now say **Dynamic bar: sees the menus**.
+
+The bar moves only when the menus of the app in front would be under it.
+
+**Coming from 2.21 or earlier,** do step 3 once. Those versions were signed differently every time, so macOS took each update for a new app. Releases from 2.22 on carry one signature, and the permission stays through updates.
 
 ## AI limits: what each Mac needs
 
@@ -86,6 +99,7 @@ Building from source on an Intel Mac has not been tried.
 1. Download the zip from [Releases](../../releases), unzip it and move `SergeoStat.app` to Applications.
 2. Open it. The app is not signed with an Apple Developer ID or notarized, so macOS will block the first launch: go to **System Settings → Privacy & Security** and choose **Open Anyway**.
 3. Right-click the bar and enable **Launch at login** if you want it.
+4. Allow SergeoStat under **Accessibility** when it asks, or the dynamic bar stands still: [The dynamic bar does not move](#the-dynamic-bar-does-not-move).
 
 The app has no Dock icon. Quit it from the right-click menu.
 
@@ -118,7 +132,9 @@ ditto -c -k --norsrc --noextattr --noacl --keepParent build/SergeoStat.app relea
 swift tools/release-sign.swift sign release/SergeoStat-X.Y-arm64.zip
 ```
 
-The signing key lives in the maintainer's keychain. A fork needs its own key (`swift tools/release-sign.swift keygen`), put into `Updater.swift` together with the fork's repository address.
+Releases are code signed with a certificate named *SergeoStat Release* in the maintainer's keychain; `build.sh` uses it when it is there and signs ad hoc otherwise. macOS ties permissions such as Accessibility to that certificate, so a release built without it would make every user grant them again: check that `codesign -d -r- build/SergeoStat.app` names `certificate leaf`, not `cdhash`.
+
+The signing key for updates lives in the maintainer's keychain. A fork needs its own key (`swift tools/release-sign.swift keygen`), put into `Updater.swift` together with the fork's repository address.
 
 ## Notes on the numbers
 

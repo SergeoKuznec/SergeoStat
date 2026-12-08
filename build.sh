@@ -24,7 +24,11 @@ cat > build/SergeoStat.app/Contents/Info.plist <<'PLIST'
 </dict></plist>
 PLIST
 xattr -cr build/SergeoStat.app
-codesign --force --sign - build/SergeoStat.app
+# One certificate for every release: macOS then knows an update as the same app and keeps the permissions given
+# to it. Without that certificate in the keychain, as on anyone else's Mac, the build is signed ad hoc.
+identity='SergeoStat Release'
+security find-identity -p codesigning | grep -qF "\"$identity\"" || identity=-
+codesign --force --sign "$identity" build/SergeoStat.app
 if [[ "${1:-}" == install ]]; then
   mkdir -p "$HOME/Applications"
   ditto build/SergeoStat.app "$HOME/Applications/SergeoStat.app"

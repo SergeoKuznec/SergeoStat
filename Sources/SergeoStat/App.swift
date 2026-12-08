@@ -11,6 +11,7 @@ final class TrackingView: NSView {
     var entered:(()->Void)?;var exited:(()->Void)?;var clicked:(()->Void)?;var menuProvider:(()->NSMenu)?
     // Clicks within `cornerZone` have a meaning of their own.
     var cornerZone:ClosedRange<CGFloat>?;var cornerClicked:(()->Void)?
+    var uncoverZone:ClosedRange<CGFloat>?;var uncoverClicked:(()->Void)?
     var menuOpening:(()->Void)?
     // Curved wings at the sides are decoration: hover and left clicks count only between them. The menu opens anywhere.
     var sideInset:CGFloat=0 { didSet { if sideInset != oldValue { updateTrackingAreas() } } }
@@ -20,7 +21,7 @@ final class TrackingView: NSView {
     override func acceptsFirstMouse(for event:NSEvent?)->Bool { true }
     override func mouseEntered(with event:NSEvent) { entered?() }
     override func mouseExited(with event:NSEvent) { exited?() }
-    override func mouseDown(with event:NSEvent) { let point=convert(event.locationInWindow,from:nil);guard sideInset == 0 || activeRect.contains(point) else { return };if cornerZone?.contains(point.x) == true { cornerClicked?() } else { clicked?() } }
+    override func mouseDown(with event:NSEvent) { let point=convert(event.locationInWindow,from:nil);guard sideInset == 0 || activeRect.contains(point) else { return };if uncoverZone?.contains(point.x) == true { uncoverClicked?() } else if cornerZone?.contains(point.x) == true { cornerClicked?() } else { clicked?() } }
     override func rightMouseDown(with event:NSEvent) { if let menu=menuProvider?() { menuOpening?();NSMenu.popUpContextMenu(menu,with:event,for:self) } }
 }
 // Let AppKit route compact clicks to its tracking container.
@@ -96,6 +97,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         header.clicked = { [weak self] in self?.clickBar() }
         // Having chosen something else on the bar, the cursor resting there is no longer a wish for the panel.
         header.cornerClicked = { [weak self] in self?.hoverWork?.cancel();if let slot = FolderShortcuts.barSlot { self?.openFolder?(slot) } }
+        header.uncoverClicked = { [weak self] in self?.uncover() }
         header.menuOpening = { [weak self] in self?.hoverWork?.cancel() }
         header.menuProvider = { [weak self] in self?.menuProvider?() ?? NSMenu() }
         compact.contentView = header
@@ -168,8 +170,9 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         let centred = headerCenter - screen.frame.minX - width / 2
         let now = ProcessInfo.processInfo.systemUptime
         // Like the split, it stays put under the cursor and under an open panel.
-        if !movesWithMenus || !(drawingFrame || isExpanded || mouseIsInside) {
-            let end = movesWithMenus ? MenuSpace.shared.menus.map(\.upperBound).max() : nil
+        let steps = movesWithMenus && !uncovering
+        if !steps || !(drawingFrame || isExpanded || mouseIsInside) {
+            let end = steps ? MenuSpace.shared.menus.map(\.upperBound).max() : nil
             let wanted = end.map { min($0 + 8, screen.frame.width - width).rounded() }.flatMap { $0 > centred ? $0 : nil }
             if wanted != clearOfMenus {
                 clearOfMenus = wanted
@@ -208,6 +211,8 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
 
     // The split that hides the least of the menus; among equals the one nearest the usual arrangement.
     private func split(for root: CompactView) -> Int {
+        // Asked for by a click on the bar itself, so the cursor resting there does not hold it back.
+        if uncovering { shownSplit = root.usualSplit; return root.usualSplit }
         let count = root.blocks.count
         // Not under the cursor, nor under an open panel.
         if let shownSplit, drawingFrame || isExpanded || mouseIsInside { return min(shownSplit, count - 1) }
@@ -221,6 +226,48 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         }.min { ($0.hidden, abs($0.split - root.usualSplit)) < ($1.hidden, abs($1.split - root.usualSplit)) }
         shownSplit = best?.split ?? root.usualSplit
         return shownSplit ?? 0
+    }
+
+    // The sign at the end of a bar that stepped aside: back to its usual place for a few seconds, then aside again.
+    private static let uncoverTime: TimeInterval = 5
+    private var uncovering = false
+    private var uncoverUntil: TimeInterval = 0
+    private var uncoverTimer: Timer?
+    private var asideFrame = NSRect.zero
+
+    func uncover() {
+        guard NSApp.modalWindow == nil else { return }
+        pinned = false
+        fold()
+        asideFrame = compactRest
+        uncovering = true
+        uncoverUntil = ProcessInfo.processInfo.systemUptime + Self.uncoverTime
+        uncoverTimer?.invalidate()
+        uncoverTimer = repeatingTimer(0.25) { widget in
+            // Not back onto a cursor busy with an icon, nor away from under an open panel.
+            guard ProcessInfo.processInfo.systemUptime >= widget.uncoverUntil, !widget.isExpanded,
+                  !widget.mouseIsInside, !widget.mouseIsWhereBarStood else { return }
+            widget.endUncover()
+            widget.updateCompact()
+        }
+        updateCompact()
+    }
+
+    private func endUncover() {
+        uncoverTimer?.invalidate()
+        uncoverTimer = nil
+        uncovering = false
+    }
+
+    private var mouseIsWhereBarStood: Bool {
+        let point = NSEvent.mouseLocation
+        return asideFrame.insetBy(dx: 0, dy: -1).contains(point)
+    }
+
+    // Resting on the sign is no wish for the panel.
+    private var mouseIsOnSign: Bool {
+        let point = NSEvent.mouseLocation
+        return header.uncoverZone?.contains(point.x - compact.frame.minX) == true && point.y >= compact.frame.minY - 1
     }
 
     // A change of arrangement is travelled, not jumped: unhurried, easing out of rest and into it.
@@ -274,6 +321,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         root.tight = CompactBar.isOn && CGDisplayIsBuiltin(screen.displayID) != 0
         root.openFolder = { [weak header] in header?.cornerClicked?() }
         root.togglePanel = { [weak self] in self?.togglePin() }
+        root.uncover = { [weak self] in self?.uncover() }
         if Extra.aiLimits.isOn && Extra.aiLimitsInBar.isOnBar(builtIn: builtIn) {
             // Only services with figures: an empty ring would be a permanent blank on a Mac without that tool.
             root.rings = AIService.allCases.compactMap { service in
@@ -281,13 +329,16 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
             }
         }
         if notchWidth > 0 && movesWithMenus {
-            root.split = split(for: root)
+            let split = split(for: root)
+            root.split = split
+            root.uncoverSign = split < root.usualSplit
         }
+        if notchWidth == 0 { root.uncoverSign = clearOfMenus != nil && movesWithMenus }
         // The panel hangs centred under the bar. Where the screen edge would push it aside, the bar is even while it is open.
         if isExpanded && (root.fitted || root.split != nil) && notchWidth > 0 {
             let width = ExpandedView.width(neck: root.leftEar + notchWidth + root.rightEar, wide: wideFits && PanelLayout.current == .wide)
             let middle = headerCenter + (root.rightEar - root.leftEar) / 2
-            if middle - width / 2 < screen.frame.minX || middle + width / 2 > screen.frame.maxX { root.fitted = false;root.split = nil }
+            if middle - width / 2 < screen.frame.minX || middle + width / 2 > screen.frame.maxX { root.fitted = false;root.split = nil;root.uncoverSign = false }
         }
         glide(&root)
         let host: DisplayHostingView<CompactView>
@@ -333,6 +384,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         if host.frame.size != size { host.frame = NSRect(origin: .zero, size: size) }
         view.swell = swell
         header.cornerZone = view.folderZone(width: size.width)
+        header.uncoverZone = view.uncoverZone(width: size.width)
         glaze(&compactGlass, in: header, shape: view.outline, size: size, on: view.barColor.blurs(opacity: barOpacity), light: view.barColor.isLight, density: view.barColor.density(opacity: barOpacity))
         place(compact, NSRect(x: compactRest.minX - swell.width + shakeOffset, y: compactRest.maxY - size.height,
                               width: size.width, height: size.height))
@@ -541,7 +593,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         }
     }
 
-    func enter() {
+    func enter(again: Bool = false) {
         guard NSApp.modalWindow == nil else { return }
         endBurst()
         // Reaching for the bar means "Time!" has been seen.
@@ -551,10 +603,12 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         hoverWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, NSApp.modalWindow == nil, self.mouseIsInside else { return }
+            if self.mouseIsOnSign { return self.enter(again: true) }
             self.setExpanded(true)
         }
         hoverWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + HoverDelay.current.seconds, execute: work)
+        let delay = again ? max(0.2, HoverDelay.current.seconds) : HoverDelay.current.seconds
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     func leave() {
@@ -683,6 +737,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     func close() {
         endGlide()
         endSlide()
+        endUncover()
         stopShake()
         releaseHold()
         hoverWork?.cancel()
@@ -817,7 +872,8 @@ private extension NSScreen {
                 answerOwed = false
                 available = update
                 if let update {
-                    if asked || Updater.announced != update.version { later(0) { $0.offer(update, asked: asked) } }
+                    if !asked && Updater.installsAutomatically { later(0) { $0.installQuietly(update) } }
+                    else if asked || Updater.announced != update.version { later(0) { $0.offer(update, asked: asked) } }
                 } else if asked {
                     later(0) { $0.tell("SergeoStat is up to date", "Version \(Updater.currentVersion ?? "") is the latest release.") }
                 }
@@ -865,6 +921,57 @@ private extension NSScreen {
             } catch {
                 installing = false
                 later(0) { $0.offerDownload(error.localizedDescription) }
+            }
+        }
+    }
+
+    private var wantsSilentUpdates: Bool { Updater.installsAutomatically && Updater.checksAutomatically }
+
+    // Nothing a restart would cut short or take away: no menu, panel or dialog in use, no timer, no keeping awake,
+    // no speed test, and not while the bar is hidden.
+    private var isQuiet: Bool {
+        // An open menu runs the run loop in its tracking mode.
+        RunLoop.main.currentMode != .eventTracking && !confirming && NSApp.modalWindow == nil && restoreTimer == nil && !widgets.contains(where: \.isExpanded)
+            && Countdown.shared.text == nil && !KeepAwake.shared.isOn && !SpeedTest.shared.running
+    }
+
+    private var quietWait: Timer?
+    private func whenQuiet(_ action: @escaping @MainActor (AppDelegate) -> Void) {
+        quietWait?.invalidate()
+        if isQuiet { return action(self) }
+        quietWait = Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.whenQuiet(action) }
+        }
+    }
+
+    // Installs without a word, at a moment nobody is busy with the app. Should it fail, the old copy stays, the
+    // new version is announced once like any other, and the next check tries again.
+    private func installQuietly(_ update: Update) {
+        whenQuiet { app in
+            guard app.wantsSilentUpdates, !app.installing else { return }
+            app.installing = true
+            let bundle = Bundle.main.bundleURL
+            Task { @MainActor in
+                do {
+                    try await Updater.install(update, over: bundle) { app.wantsSilentUpdates }
+                    app.whenQuiet { app in
+                        // Unticked meanwhile: no restart. The new version, in place already, starts the next time.
+                        guard app.wantsSilentUpdates else { app.available = nil;app.installing = false;return }
+                        do {
+                            try Updater.openAfterQuit(bundle)
+                            NSApp.terminate(nil)
+                        } catch {
+                            // In place already: it starts the next time the app does.
+                            app.available = nil
+                            app.installing = false
+                        }
+                    }
+                } catch is CancellationError {
+                    app.installing = false
+                } catch {
+                    app.installing = false
+                    if Updater.announced != update.version { app.later(0) { $0.offer(update, asked: false) } }
+                }
             }
         }
     }
@@ -1081,6 +1188,7 @@ private extension NSScreen {
         let offender=NSMenuItem(title:"Process name in bar on warnings",action:Alerts.muted ? nil:#selector(toggleOffender),keyEquivalent:"");offender.target=self;offender.state=OffenderName.isShown ? .on:.off;menu.addItem(offender)
         let update=NSMenuItem(title:installing ? "Updating…" : available.map { "Update to \($0.version)…" } ?? "Check for updates",action:installing ? nil:#selector(updateNow),keyEquivalent:"");update.target=self;menu.addItem(update)
         let automatic=NSMenuItem(title:"Check for updates automatically",action:#selector(toggleUpdateCheck),keyEquivalent:"");automatic.target=self;automatic.state=Updater.checksAutomatically ? .on:.off;menu.addItem(automatic)
+        let silent=NSMenuItem(title:"Install updates automatically",action:#selector(toggleSilentUpdate),keyEquivalent:"");silent.target=self;silent.state=Updater.installsAutomatically && Updater.checksAutomatically ? .on:.off;silent.toolTip="A new version installs itself and restarts the app, when it is not in use";menu.addItem(silent)
         let hide=NSMenuItem(title:"Hide for 1 hour",action:#selector(hideHour),keyEquivalent:"");hide.target=self;menu.addItem(hide);menu.addItem(.separator());let quit=NSMenuItem(title:"Quit",action:#selector(quit),keyEquivalent:"q");quit.target=self;menu.addItem(quit);return menu
     }
     private func extrasMenu() -> NSMenuItem {
@@ -1204,6 +1312,11 @@ private extension NSScreen {
     }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func updateNow() { if let available { later(0) { $0.offer(available, asked: true) } } else { checkForUpdates(asked: true) } }
+    @objc func toggleSilentUpdate() {
+        Updater.installsAutomatically = !(Updater.installsAutomatically && Updater.checksAutomatically)
+        // Installing needs the checking.
+        if Updater.installsAutomatically { Updater.checksAutomatically = true;checkForUpdates(asked: false) }
+    }
     @objc func toggleUpdateCheck() { Updater.checksAutomatically.toggle();checkForUpdates(asked: false) }
     func applicationWillTerminate(_ notification: Notification) {
         rebuildWork?.cancel()

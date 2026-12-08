@@ -171,6 +171,9 @@ struct CompactView: View {
     var split: Int?
     // 5 hour limits as rings between the folder sign and CPU; nil in a ring means no figure.
     var rings: [(service: AIService, used: Double?)] = []
+    // A bar that has stepped aside ends in a sign: a click brings it back for a moment, to reach the icons under it.
+    var uncoverSign = false
+    var uncover: () -> Void = {}
     // For VoiceOver, which cannot click a spot on the bar.
     var openFolder: () -> Void = {}
     // For VoiceOver, which cannot hover: opens the panel pinned, so that it stays, or closes it.
@@ -258,8 +261,8 @@ struct CompactView: View {
         guard hasFolder else { return nil }
         // On a notched screen the readings sit centred in their ear. A puffed up bar pushes them inwards.
         // A compact bar holds its readings against the outer end instead.
-        let ear = tight || split != nil ? earPadding : folderOnRight ? (rightEar - rightWidth - rightMargin) / 2 : (leftEar - leftWidth - leftMargin) / 2
-        let reach = swell.width + flare + (notchWidth > 0 ? ear : pillPadding) + folderMargin + Self.iconWidth + half
+        let ear = tight || split != nil ? earPadding : folderOnRight ? (readingsEar - rightWidth - rightMargin) / 2 : (leftEar - leftWidth - leftMargin) / 2
+        let reach = swell.width + flare + (notchWidth > 0 ? ear : pillPadding) + folderMargin + Self.iconWidth + half + (folderOnRight ? signRoom : 0)
         return folderOnRight ? (width - reach)...width : 0...reach
     }
     // Width of the right-hand extras with the gaps before them.
@@ -299,18 +302,30 @@ struct CompactView: View {
     private var leftNeed: CGFloat { leftWidth + leftMargin + leftSpare }
     private var rightNeed: CGFloat { rightWidth + rightMargin + rightSpare }
     var leftEar: CGFloat { split != nil ? placement.leftEar : 2 * earPadding + (fitted ? leftNeed : max(leftNeed, rightNeed)) }
-    var rightEar: CGFloat { split != nil ? placement.rightEar : 2 * earPadding + (fitted ? rightNeed : max(leftNeed, rightNeed)) }
+    private var readingsEar: CGFloat { split != nil ? placement.rightEar : 2 * earPadding + (fitted ? rightNeed : max(leftNeed, rightNeed)) }
+    var rightEar: CGFloat { readingsEar + signRoom }
+
+    private static let signWidth: CGFloat = 21
+    // Moves with the readings, so that the bar's end does not jump as the sign comes and goes.
+    private var signRoom: CGFloat { split != nil ? placement.sign : uncoverSign ? Self.signWidth : 0 }
+    // Where along a bar `width` wide a click means the sign; nil without one.
+    func uncoverZone(width: CGFloat) -> ClosedRange<CGFloat>? {
+        uncoverSign ? max(0, width - swell.width - flare - signRoom - (notchWidth > 0 ? 0 : pillPadding))...width : nil
+    }
 
     // Where a moving bar has its readings: the two ears, and each reading's left edge counted from the notch's.
     struct Placement {
         var leftEar: CGFloat
         var rightEar: CGFloat
         var x: [Block: CGFloat]
+        // Room after the readings for the sign.
+        var sign: CGFloat = 0
         // Part of the way from here to `end`; a reading that was not here yet stands where it ends.
         func toward(_ end: Placement, _ part: CGFloat) -> Placement {
             func between(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * part }
             return Placement(leftEar: between(leftEar, end.leftEar), rightEar: between(rightEar, end.rightEar),
-                             x: Dictionary(uniqueKeysWithValues: end.x.map { ($0.key, between(x[$0.key] ?? $0.value, $0.value)) }))
+                             x: Dictionary(uniqueKeysWithValues: end.x.map { ($0.key, between(x[$0.key] ?? $0.value, $0.value)) }),
+                             sign: between(sign, end.sign))
         }
     }
     // Set while the readings are on their way to a new split.
@@ -318,7 +333,7 @@ struct CompactView: View {
     var placement: Placement { glide ?? settled }
     // At rest: each side held against its outer end, spare room next to the notch.
     var settled: Placement {
-        var place = Placement(leftEar: ear(of: leftBlocks), rightEar: ear(of: rightBlocks), x: [:])
+        var place = Placement(leftEar: ear(of: leftBlocks), rightEar: ear(of: rightBlocks), x: [:], sign: uncoverSign ? Self.signWidth : 0)
         var x = earPadding - place.leftEar
         for block in leftBlocks { place.x[block] = x; x += width(of: block) + gap }
         x = notchWidth + place.rightEar - earPadding - (rightBlocks.contains(.folder) ? folderMargin : 0)
@@ -449,7 +464,7 @@ struct CompactView: View {
                     if folderOnRight { folderSign.padding(.leading, half) }
                 }
                 .padding(.trailing, rightMargin + (tight ? earPadding : 0))
-                .frame(width: rightEar, alignment: tight ? .trailing : .center)
+                .frame(width: readingsEar, alignment: tight ? .trailing : .center)
             } else {
                 if hasFolder { folderSign.padding(.leading, folderMargin) }
                 if !rings.isEmpty { ringRow }
@@ -472,6 +487,10 @@ struct CompactView: View {
                 if let offender { offenderText(offender) }
             }
         }
+        .padding(.trailing, signRoom)
+        .overlay(alignment: .trailing) {
+            if signRoom > 0 { Image(systemName: "chevron.left.2").font(.system(size: 9, weight: .semibold)).frame(width: signRoom).opacity(0.65 * signRoom / Self.signWidth) }
+        }
         .monospacedDigit()
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
@@ -489,7 +508,7 @@ struct CompactView: View {
         .environment(\.colorScheme, barColor.isLight ? .light : .dark)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("CPU \(percent(sample.cpu)), GPU \(percent(sample.gpu)), RAM used \(ramUsage)\(powerText.map { ", power \($0)" } ?? "")\(spoken)")
-        .accessibilityActions { Button("Open or close panel", action: togglePanel);if hasFolder { Button("Open folder", action: openFolder) } }
+        .accessibilityActions { Button("Open or close panel", action: togglePanel);if hasFolder { Button("Open folder", action: openFolder) };if uncoverSign { Button("Show covered icons", action: uncover) } }
     }
 }
 struct Sparkline: View {

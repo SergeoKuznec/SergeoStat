@@ -20,7 +20,7 @@ enum FirstRun {
     private static let traces = ["barStyle", "barColor", "textColor", "panelLayout", "hoverDelay", "noAlerts", "showPower", "showOffender",
                                  "showTemperature", "showNetwork", "showDevices", "showBusiest", "showAILimits", "showAILimitsInBar",
                                  "mainScreenBlack", "mainScreenOnly", "fittedBar", "compactBar", "dynamicBar", "folders", "barFolder",
-                                 "autoUpdateCheck", "updateAnnounced", "speedTest"]
+                                 "autoUpdateCheck", "autoUpdateInstall", "updateAnnounced", "speedTest"]
 
     // The update check leaves these folders behind, also on a Mac where nothing was ever chosen. Neither is there
     // at the first launch of a new installation.
