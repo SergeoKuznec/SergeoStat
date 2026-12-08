@@ -10,7 +10,7 @@ enum FirstRun {
         "barStyle": "standard", "barColor": "glassWhite", "opacity.glassWhite": 0.8, "textColor": "white",
         "panelLayout": "wide", "hoverDelay": "half",
         "compactBar": true, "fittedBar": true,
-        // Moves only once allowed under Accessibility; the menu offers that, nothing asks on its own.
+        // Moves only once allowed under Accessibility; the app says so once, and the menu leads there.
         "dynamicBar": true,
         "showTemperature": true, "showPower": true, "showDevices": true, "showAILimits": true,
         "noAlerts": false,

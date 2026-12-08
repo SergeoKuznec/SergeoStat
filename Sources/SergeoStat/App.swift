@@ -149,6 +149,60 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private var barColor: BarColor { keptBlack ? .black : .current }
     private var barOpacity: Double { keptBlack ? 1 : barColor.opacity }
 
+    // The dynamic bar moves on the built-in screen; on a Mac without one, on the main monitor.
+    private var movesWithMenus: Bool {
+        DynamicBar.isOn && !MenuSpace.shared.menus.isEmpty
+            && (CGDisplayIsBuiltin(screen.displayID) != 0
+                || CGDisplayIsMain(screen.displayID) != 0 && !NSScreen.screens.contains { CGDisplayIsBuiltin($0.displayID) != 0 })
+    }
+
+    // Without a notch there is no other side to go to: the whole bar steps right, clear of the menus.
+    // Distances are from the screen's left edge.
+    private var clearOfMenus: CGFloat?
+    private var pillShown: CGFloat?
+    private var slideFrom: CGFloat?
+    private var slideStart: TimeInterval = 0
+    private var slideFrames: Timer?
+
+    private func pillLeft(_ width: CGFloat) -> CGFloat {
+        let centred = headerCenter - screen.frame.minX - width / 2
+        let now = ProcessInfo.processInfo.systemUptime
+        // Like the split, it stays put under the cursor and under an open panel.
+        if !movesWithMenus || !(drawingFrame || isExpanded || mouseIsInside) {
+            let end = movesWithMenus ? MenuSpace.shared.menus.map(\.upperBound).max() : nil
+            let wanted = end.map { min($0 + 8, screen.frame.width - width).rounded() }.flatMap { $0 > centred ? $0 : nil }
+            if wanted != clearOfMenus {
+                clearOfMenus = wanted
+                if let pillShown, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                    slideFrom = pillShown
+                    slideStart = now
+                    if slideFrames == nil {
+                        slideFrames = repeatingTimer(1.0 / 60) { widget in widget.drawingFrame = true; widget.updateCompact(); widget.drawingFrame = false }
+                    }
+                }
+            }
+        }
+        // Readings may widen while the bar is held at the right end.
+        var left = min(clearOfMenus ?? centred, screen.frame.width - width)
+        if let from = slideFrom {
+            let part = (now - slideStart) / Self.glideDuration
+            if part < 1 && !isExpanded { left = from + (left - from) * Self.eased(part) }
+            else { endSlide() }
+        }
+        pillShown = left
+        return left
+    }
+
+    private func endSlide() {
+        slideFrames?.invalidate()
+        slideFrames = nil
+        slideFrom = nil
+    }
+
+    private static func eased(_ part: Double) -> CGFloat {
+        CGFloat(part < 0.5 ? 4 * part * part * part : 1 - pow(2 - 2 * part, 3) / 2)
+    }
+
     // The arrangement now on screen, kept while the bar is in use.
     private var shownSplit: Int?
 
@@ -179,7 +233,10 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private func glide(_ root: inout CompactView) {
         let now = ProcessInfo.processInfo.systemUptime
         // From wherever the readings are at this moment, should the menus change again on the way.
-        if let shown = compactRoot, shown.split != nil, root.split != nil, root.changesSides(from: shown),
+        // The bar starts out in its plain arrangement, before any menu has been read: it travels from there too.
+        var before = compactRoot
+        if let plain = before, plain.split == nil { before?.split = plain.usualSplit }
+        if let shown = before, root.split != nil, root.changesSides(from: shown),
            !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             glideFrom = shown.placement
             glideStart = now
@@ -192,8 +249,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         let part = (now - glideStart) / Self.glideDuration
         // An opening panel finds the bar already there: it hangs from where the bar ends up.
         guard root.split != nil, !isExpanded, part < 1 else { return endGlide() }
-        let eased = part < 0.5 ? 4 * part * part * part : 1 - pow(2 - 2 * part, 3) / 2
-        root.glide = from.toward(root.settled, CGFloat(eased))
+        root.glide = from.toward(root.settled, Self.eased(part))
     }
 
     private func endGlide() {
@@ -224,7 +280,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
                 AILimits.shared.usage[service].map { (service: service, used: $0.session?.used) }
             }
         }
-        if DynamicBar.isOn && notchWidth > 0 && CGDisplayIsBuiltin(screen.displayID) != 0 && !MenuSpace.shared.menus.isEmpty {
+        if notchWidth > 0 && movesWithMenus {
             root.split = split(for: root)
         }
         // The panel hangs centred under the bar. Where the screen edge would push it aside, the bar is even while it is open.
@@ -249,11 +305,11 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
             host.frame = NSRect(origin: .zero, size: size)
         }
         // Ears differ in width, so anchor by the left one to keep the gap on the real notch.
-        let x = notchWidth > 0 ? headerCenter - notchWidth / 2 - root.leftEar - root.flare : headerCenter - size.width / 2
+        let x = notchWidth > 0 ? headerCenter - notchWidth / 2 - root.leftEar - root.flare : screen.frame.minX + pillLeft(size.width)
         compactRest = NSRect(x: x.rounded(), y: screen.frame.maxY - size.height, width: size.width, height: size.height)
         var joined = root
         if isExpanded {
-            joined.joinLift = ExpandedView.lift(neck: compactRest.width - 2 * root.flare, wide: wideFits && PanelLayout.current == .wide)
+            joined.joinLift = ExpandedView.lift(neck: neck(flare: root.flare), wide: wideFits && PanelLayout.current == .wide)
         }
         compactRoot = joined
         header.sideInset = root.flare
@@ -419,10 +475,18 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         holdWork = nil
     }
 
+    // The width of the bar the panel's shoulders embrace. None where a bar without a notch stands so near the screen
+    // edge that the panel cannot centre under it: it then hangs from the bar with a straight top.
+    private func neck(flare: CGFloat) -> CGFloat? {
+        let width = compactRest.width - 2 * flare
+        let half = ExpandedView.width(neck: width, wide: wideFits && PanelLayout.current == .wide) / 2
+        return compactRest.midX - half < screen.frame.minX - 1 || compactRest.midX + half > screen.frame.maxX + 1 ? nil : width
+    }
+
     private func updateExpanded() {
         guard let content = expanded.contentView else { return }
         let flare = compactRoot?.flare ?? 0
-        let neck = compactRest.width - 2 * flare
+        let neck = neck(flare: flare)
         var sample = monitor.sample
         if let held { sample.processes = held.processes; sample.processesAt = held.processesAt; sample.topGPU = held.topGPU; sample.gpuState = held.gpuState }
         shown = sample
@@ -618,6 +682,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
 
     func close() {
         endGlide()
+        endSlide()
         stopShake()
         releaseHold()
         hoverWork?.cancel()
@@ -663,10 +728,27 @@ private extension NSScreen {
         observe(workspace, NSWorkspace.screensDidSleepNotification) { $0.monitor.setPaused(.screensAsleep, true) }
         observe(workspace, NSWorkspace.screensDidWakeNotification) { $0.monitor.setPaused(.screensAsleep, false) }
         // Shortly after launch, then a few times a day.
+        later(2) { $0.askForMenusOnce() }
         later(15) { $0.checkForUpdates(asked: false) }
         updateTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkForUpdates(asked: false) }
         }
+    }
+
+    // The dynamic bar stands still until allowed, and after an update macOS may no longer count an earlier
+    // permission: say so, once for each version.
+    private func askForMenusOnce() {
+        let key = "askedForMenus"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        guard DynamicBar.isOn, !MenuSpace.isAllowed, !confirming, NSApp.modalWindow == nil,
+              UserDefaults.standard.string(forKey: key) != version else { return }
+        UserDefaults.standard.set(version, forKey: key)
+        let alert = NSAlert()
+        alert.messageText = "The dynamic bar needs your permission"
+        alert.informativeText = "To stay off the menus, SergeoStat has to know where they are. Turn it on under System Settings → Privacy & Security → Accessibility.\n\nAlready on there? After an update macOS may ignore that: remove SergeoStat with the “−” button, then add it again."
+        alert.addButton(withTitle: "Open Settings")
+        alert.addButton(withTitle: "Not now")
+        if folded({ NSApp.activate(); return alert.runModal() }) == .alertFirstButtonReturn { openAccessibility() }
     }
 
     private var updateTimer: Timer?
@@ -756,6 +838,8 @@ private extension NSScreen {
 
     private func offer(_ update: Update, asked: Bool) {
         // Not over another dialog, and not while the bar is hidden: the menu or the next check offers it again.
+        // Found while a dialog was up, such as the one at launch: offered once that is gone.
+        if confirming && !asked { return later(60) { $0.offer(update, asked: false) } }
         guard !confirming, !installing, asked || restoreTimer == nil else { return }
         Updater.announced = update.version
         let text = "You have \(Updater.currentVersion ?? ""). SergeoStat downloads the new version from GitHub, checks its signature, replaces itself and starts again."
@@ -978,11 +1062,13 @@ private extension NSScreen {
         for (title, on, action, tip) in [("Black design", MainScreenBlack.isOn, #selector(toggleMainBlack), "The built-in screen stays black, whatever the bar colour"),
                                          ("Fitted bar", FittedBar.isOn, #selector(toggleFitted), "Beside the notch, each side is only as wide as what it shows"),
                                          ("Compact bar", CompactBar.isOn, #selector(toggleCompact), "Readings closer together, with pale lines between them"),
-                                         ("Dynamic bar", DynamicBar.isOn, #selector(toggleDynamic), "Readings move across the notch to stay off the menus. Needs Accessibility permission"),
+                                         ("Dynamic bar", DynamicBar.isOn, #selector(toggleDynamic), "The bar moves aside to stay off the menus. Needs Accessibility permission"),
                                          ("Bar only on this screen", MainScreenOnly.isOn, #selector(toggleMainOnly), "No bar on other monitors")] {
             let item=NSMenuItem(title:title,action:action,keyEquivalent:"");item.target=self;item.state=on ? .on:.off;item.toolTip=tip;mainMenu.addItem(item) }
         if DynamicBar.isOn && !MenuSpace.isAllowed {
             let allow=NSMenuItem(title:"Allow in Accessibility…",action:#selector(openAccessibility),keyEquivalent:"");allow.target=self;mainMenu.addItem(allow) }
+        else if DynamicBar.isOn {
+            let state=NSMenuItem(title:MenuSpace.shared.menus.isEmpty ? "Dynamic bar: no menus read yet" : "Dynamic bar: sees the menus",action:nil,keyEquivalent:"");state.isEnabled=false;mainMenu.addItem(state) }
         mainItem.submenu=mainMenu;menu.addItem(mainItem)
         let textItem=colorMenu("Text color",TextColor.allCases.map { ($0.title,$0.rawValue,$0.nsColor) },TextColor.current.rawValue,#selector(selectTextColor(_:)))
         // White glass always has dark text; with the main screen kept black, the choice still counts there.
