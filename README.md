@@ -25,7 +25,7 @@ A tiny macOS system monitor that lives around the MacBook notch. CPU, GPU and RA
 - *Main display* (right-click, all off by default) holds settings for the Mac's built-in screen:
   - *Black design*: it stays black, to match its notch, and other monitors use the chosen bar colour. Unticked, all screens look the same.
   - *Fitted bar*: beside the notch, each side of the bar is only as wide as what it shows, with no empty space, and the folder sign moves to the shorter side. Screens without a notch are fitted already.
-  - *Compact bar*: readings closer together, parted by faint dots, and narrower wings in the flared style.
+  - *Compact bar*: readings closer together, parted by pale upright lines, and narrower wings in the flared style.
   - *Bar only on this screen*: no bar on other monitors. With the lid closed it moves to the main display.
 - Text colour (right-click → *Text color*): white by default, or light gray, green, mint, cyan, blue, lavender.
 - Speed check under the network readings: *Check speed* measures download and upload with macOS's `networkQuality` and shows the last result with its time. If the panel is closed when the check ends, the bar wobbles once. Download is measured first and shows at once, then upload; each takes about 15 seconds. It transfers a lot of data (more on a faster line), so avoid it on a metered connection.

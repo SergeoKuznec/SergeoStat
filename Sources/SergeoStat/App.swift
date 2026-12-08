@@ -908,7 +908,7 @@ private extension NSScreen {
         let mainItem=NSMenuItem(title:"Main display",action:nil,keyEquivalent:"");let mainMenu=NSMenu()
         for (title, on, action, tip) in [("Black design", MainScreenBlack.isOn, #selector(toggleMainBlack), "The built-in screen stays black, whatever the bar colour"),
                                          ("Fitted bar", FittedBar.isOn, #selector(toggleFitted), "Beside the notch, each side is only as wide as what it shows"),
-                                         ("Compact bar", CompactBar.isOn, #selector(toggleCompact), "Readings closer together, with faint dots between them"),
+                                         ("Compact bar", CompactBar.isOn, #selector(toggleCompact), "Readings closer together, with pale lines between them"),
                                          ("Bar only on this screen", MainScreenOnly.isOn, #selector(toggleMainOnly), "No bar on other monitors")] {
             let item=NSMenuItem(title:title,action:action,keyEquivalent:"");item.target=self;item.state=on ? .on:.off;item.toolTip=tip;mainMenu.addItem(item) }
         mainItem.submenu=mainMenu;menu.addItem(mainItem)

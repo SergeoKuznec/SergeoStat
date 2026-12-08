@@ -102,7 +102,7 @@ enum MainScreenOnly {
     }
 }
 
-// Readings closer together on the main screen, with faint dots between them and narrower wings.
+// Readings closer together on the main screen, with pale lines between them and narrower wings.
 enum CompactBar {
     private static let key = "compactBar"
     static var isOn: Bool {
