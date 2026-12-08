@@ -156,7 +156,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private func split(for root: CompactView) -> Int {
         let count = root.blocks.count
         // Not under the cursor, nor under an open panel.
-        if let shownSplit, isExpanded || mouseIsInside { return min(shownSplit, count - 1) }
+        if let shownSplit, drawingFrame || isExpanded || mouseIsInside { return min(shownSplit, count - 1) }
         let notchLeft = headerCenter - notchWidth / 2 - screen.frame.minX
         var candidate = root
         let best = (0..<count).map { split -> (split: Int, hidden: CGFloat) in
@@ -167,6 +167,39 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         }.min { ($0.hidden, abs($0.split - root.usualSplit)) < ($1.hidden, abs($1.split - root.usualSplit)) }
         shownSplit = best?.split ?? root.usualSplit
         return shownSplit ?? 0
+    }
+
+    // A change of arrangement is travelled, not jumped: unhurried, easing out of rest and into it.
+    private static let glideDuration: TimeInterval = 0.9
+    private var glideFrom: CompactView.Placement?
+    private var glideStart: TimeInterval = 0
+    private var glideFrames: Timer?
+    private var drawingFrame = false
+
+    private func glide(_ root: inout CompactView) {
+        let now = ProcessInfo.processInfo.systemUptime
+        // From wherever the readings are at this moment, should the menus change again on the way.
+        if let shown = compactRoot, shown.split != nil, root.split != nil, root.changesSides(from: shown),
+           !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            glideFrom = shown.placement
+            glideStart = now
+            if glideFrames == nil {
+                // A frame only moves the bar along: where it is going was settled when the menus changed.
+                glideFrames = repeatingTimer(1.0 / 60) { widget in widget.drawingFrame = true; widget.updateCompact(); widget.drawingFrame = false }
+            }
+        }
+        guard let from = glideFrom else { return }
+        let part = (now - glideStart) / Self.glideDuration
+        // An opening panel finds the bar already there: it hangs from where the bar ends up.
+        guard root.split != nil, !isExpanded, part < 1 else { return endGlide() }
+        let eased = part < 0.5 ? 4 * part * part * part : 1 - pow(2 - 2 * part, 3) / 2
+        root.glide = from.toward(root.settled, CGFloat(eased))
+    }
+
+    private func endGlide() {
+        glideFrames?.invalidate()
+        glideFrames = nil
+        glideFrom = nil
     }
 
     private func updateCompact() {
@@ -200,6 +233,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
             let middle = headerCenter + (root.rightEar - root.leftEar) / 2
             if middle - width / 2 < screen.frame.minX || middle + width / 2 > screen.frame.maxX { root.fitted = false;root.split = nil }
         }
+        glide(&root)
         let host: DisplayHostingView<CompactView>
         if let existing = compactHost {
             host = existing
@@ -583,6 +617,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     }
 
     func close() {
+        endGlide()
         stopShake()
         releaseHold()
         hoverWork?.cancel()
@@ -613,6 +648,8 @@ private extension NSScreen {
     private var pinnedDisplays: Set<CGDirectDisplayID> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Before anything reads a setting.
+        FirstRun.apply()
         monitor.start()
         rebuild()
         startExtras()

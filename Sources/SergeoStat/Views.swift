@@ -298,8 +298,33 @@ struct CompactView: View {
     // The offender sits in the right ear, next to the shorter text, to keep that shared width small.
     private var leftNeed: CGFloat { leftWidth + leftMargin + leftSpare }
     private var rightNeed: CGFloat { rightWidth + rightMargin + rightSpare }
-    var leftEar: CGFloat { split != nil ? ear(of: leftBlocks) : 2 * earPadding + (fitted ? leftNeed : max(leftNeed, rightNeed)) }
-    var rightEar: CGFloat { split != nil ? ear(of: rightBlocks) : 2 * earPadding + (fitted ? rightNeed : max(leftNeed, rightNeed)) }
+    var leftEar: CGFloat { split != nil ? placement.leftEar : 2 * earPadding + (fitted ? leftNeed : max(leftNeed, rightNeed)) }
+    var rightEar: CGFloat { split != nil ? placement.rightEar : 2 * earPadding + (fitted ? rightNeed : max(leftNeed, rightNeed)) }
+
+    // Where a moving bar has its readings: the two ears, and each reading's left edge counted from the notch's.
+    struct Placement {
+        var leftEar: CGFloat
+        var rightEar: CGFloat
+        var x: [Block: CGFloat]
+        // Part of the way from here to `end`; a reading that was not here yet stands where it ends.
+        func toward(_ end: Placement, _ part: CGFloat) -> Placement {
+            func between(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * part }
+            return Placement(leftEar: between(leftEar, end.leftEar), rightEar: between(rightEar, end.rightEar),
+                             x: Dictionary(uniqueKeysWithValues: end.x.map { ($0.key, between(x[$0.key] ?? $0.value, $0.value)) }))
+        }
+    }
+    // Set while the readings are on their way to a new split.
+    var glide: Placement?
+    var placement: Placement { glide ?? settled }
+    // At rest: each side held against its outer end, spare room next to the notch.
+    var settled: Placement {
+        var place = Placement(leftEar: ear(of: leftBlocks), rightEar: ear(of: rightBlocks), x: [:])
+        var x = earPadding - place.leftEar
+        for block in leftBlocks { place.x[block] = x; x += width(of: block) + gap }
+        x = notchWidth + place.rightEar - earPadding - (rightBlocks.contains(.folder) ? folderMargin : 0)
+        for block in rightBlocks.reversed() { x -= width(of: block); place.x[block] = x; x -= gap }
+        return place
+    }
 
     // The readings one by one, for a bar that moves them across the notch.
     enum Block: Hashable { case rings, cpu, gpu, temperature, ram, power, network, timer, awake, battery, offender, folder }
@@ -319,6 +344,10 @@ struct CompactView: View {
     }
     // As the fixed arrangement has it: everything before RAM is on the left.
     var usualSplit: Int { blocks.firstIndex(of: .ram) ?? 0 }
+    // Whether a reading shown in both arrangements stands on another side of the notch.
+    func changesSides(from old: CompactView) -> Bool {
+        blocks.contains { old.blocks.contains($0) && old.leftBlocks.contains($0) != leftBlocks.contains($0) }
+    }
     private var leftBlocks: [Block] { Array(blocks.prefix(split ?? usualSplit)) }
     private var rightBlocks: [Block] { Array(blocks.dropFirst(split ?? usualSplit)) }
     private func width(of block: Block) -> CGFloat {
@@ -365,18 +394,23 @@ struct CompactView: View {
         case .folder: folderSign
         }
     }
-    private func row(_ side: [Block]) -> some View {
-        HStack(spacing: half) {
-            ForEach(Array(side.enumerated()), id: \.element) { index, block in
+    // A line parts text readings that stand together on one side; the rings and the signs part themselves.
+    private func parted(_ block: Block) -> Bool {
+        guard [.gpu, .temperature, .ram, .power].contains(block) else { return false }
+        return [leftBlocks, rightBlocks].contains { side in side.firstIndex(of: block).map { $0 > 0 && side[$0 - 1] != .rings } ?? false }
+    }
+    // Every reading placed by hand, so that it can travel under the notch from one side to the other.
+    private var movingRow: some View {
+        let place = placement
+        return ZStack(alignment: .leading) {
+            ForEach(blocks, id: \.self) { block in
                 view(of: block)
-                    .padding(.leading, index == 0 ? 0 : half)
-                    .overlay(alignment: .leading) {
-                        // Between text readings only; the rings and the signs part themselves.
-                        if index > 0 && [.gpu, .temperature, .ram, .power].contains(block) && side[index - 1] != .rings { divider }
-                    }
+                    .frame(width: width(of: block))
+                    .overlay(alignment: .leading) { if parted(block) { divider.offset(x: -half) } }
+                    .offset(x: place.leftEar + (place.x[block] ?? 0))
             }
         }
-        .padding(side.contains(.folder) ? .trailing : [], folderMargin)
+        .frame(width: place.leftEar + notchWidth + place.rightEar, alignment: .leading)
     }
 
     // A pale upright line in the middle of the gap before a reading; drawn over it, so it takes no room of its own.
@@ -395,9 +429,7 @@ struct CompactView: View {
     var body: some View {
         HStack(spacing: notchWidth > 0 ? 0 : tight ? 4 : 8) {
             if notchWidth > 0 && split != nil {
-                row(leftBlocks).padding(.leading, earPadding).frame(width: leftEar, alignment: .leading)
-                Color.clear.frame(width: notchWidth)
-                row(rightBlocks).padding(.trailing, earPadding).frame(width: rightEar, alignment: .trailing)
+                movingRow
             } else if notchWidth > 0 {
                 HStack(spacing: half) {
                     if hasFolder && !folderOnRight { folderSign.padding(.trailing, half) }
