@@ -102,6 +102,15 @@ enum MainScreenOnly {
     }
 }
 
+// Readings closer together on the main screen, with faint dots between them and narrower wings.
+enum CompactBar {
+    private static let key = "compactBar"
+    static var isOn: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+}
+
 enum MainScreenBlack {
     private static let key = "mainScreenBlack"
     static var isOn: Bool {

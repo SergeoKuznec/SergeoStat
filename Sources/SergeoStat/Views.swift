@@ -165,6 +165,8 @@ struct CompactView: View {
     var hasFolder = false
     // Around a notch, each side only as wide as what it holds.
     var fitted = false
+    // Readings closer together, parted by faint dots.
+    var tight = false
     // 5 hour limits as rings between the folder sign and CPU; nil in a ring means no figure.
     var rings: [(service: AIService, used: Double?)] = []
     // For VoiceOver, which cannot click a spot on the bar.
@@ -181,10 +183,15 @@ struct CompactView: View {
     var outline: AnyShape { style == .flared ? AnyShape(FlaredShape(flare: flare, attached: attached, drop: drop)) : AnyShape(NotchShape(radius: attached ? 0 : 12)) }
 
     // Width of each curved wing outside the body that holds the readings.
-    var flare: CGFloat { style == .flared ? (height * 1.6).rounded() : 0 }
+    var flare: CGFloat { style == .flared ? (height * (tight ? 1.1 : 1.6)).rounded() : 0 }
 
     private static let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .medium)
-    private static let earPadding: CGFloat = 9
+    // The room between two readings, half of it, and the margins at the ends.
+    private var gap: CGFloat { tight ? 9 : 8 }
+    private var half: CGFloat { gap / 2 }
+    private var earPadding: CGFloat { tight ? 5 : 9 }
+    private var pillPadding: CGFloat { tight ? 8 : 12 }
+    private var ringGap: CGFloat { tight ? 2 : 4 }
     private static let offenderLimit: CGFloat = 90
     // Parts of macOS that cannot be quit: naming them in the bar gives nothing to act on.
     private static let unquittable: Set<String> = ["WindowServer", "kernel_task"]
@@ -221,25 +228,25 @@ struct CompactView: View {
     private var networkWidth: CGFloat { Self.textWidth("↓999K ↑999K") }
     private var timerWidth: CGFloat { max(Self.textWidth(timerText ?? ""), Self.textWidth("00:00")) }
     private static let iconWidth: CGFloat = 13
-    private var folderWidth: CGFloat { hasFolder ? Self.iconWidth + 8 : 0 }
+    private var folderWidth: CGFloat { hasFolder ? Self.iconWidth + gap : 0 }
     private var ringSize: CGFloat { min(21, height - 4) }
-    private var ringsWidth: CGFloat { rings.isEmpty ? 0 : CGFloat(rings.count) * (ringSize + 4) + 4 }
+    private var ringsWidth: CGFloat { rings.isEmpty ? 0 : CGFloat(rings.count) * (ringSize + ringGap) - ringGap + gap }
     private var ringRow: some View {
-        HStack(spacing: 4) { ForEach(rings, id: \.service) { UsageRing(service: $0.service, used: $0.used, size: ringSize) } }
+        HStack(spacing: ringGap) { ForEach(rings, id: \.service) { UsageRing(service: $0.service, used: $0.used, size: ringSize) } }
     }
-    private var leftReadings: CGFloat { ringsWidth + cpuWidth + 8 + gpuWidth + (temperatureText == nil ? 0 : 8 + temperatureWidth) }
-    private var rightReadings: CGFloat { ramWidth + (powerText == nil ? 0 : 8 + powerWidth) + tailWidth }
+    private var leftReadings: CGFloat { ringsWidth + cpuWidth + gap + gpuWidth + (temperatureText == nil ? 0 : gap + temperatureWidth) }
+    private var rightReadings: CGFloat { ramWidth + (powerText == nil ? 0 : gap + powerWidth) + tailWidth }
     // The folder sign goes to the shorter side. A passing process name is not counted, so the sign does not jump with it.
     private var folderOnRight: Bool { fitted && notchWidth > 0 && hasFolder && rightReadings < leftReadings }
     private var leftWidth: CGFloat { (folderOnRight ? 0 : folderWidth) + leftReadings }
-    private var rightWidth: CGFloat { rightReadings + (folderOnRight ? folderWidth : 0) + (offender.map { 4 + offenderWidth($0) } ?? 0) }
+    private var rightWidth: CGFloat { rightReadings + (folderOnRight ? folderWidth : 0) + (offender.map { half + offenderWidth($0) } ?? 0) }
     private var folderSign: some View { Image(systemName: "folder.fill").font(.system(size: 11)).frame(width: Self.iconWidth).opacity(0.75) }
     // Where along a bar `width` wide a click means the folder; nil without one.
     func folderZone(width: CGFloat) -> ClosedRange<CGFloat>? {
         guard hasFolder else { return nil }
         // On a notched screen the readings sit centred in their ear. A puffed up bar pushes them inwards.
         let ear = folderOnRight ? (rightEar - rightWidth) / 2 : (leftEar - leftWidth) / 2
-        let reach = swell.width + flare + (notchWidth > 0 ? ear : 12) + Self.iconWidth + 4
+        let reach = swell.width + flare + (notchWidth > 0 ? ear : pillPadding) + Self.iconWidth + half
         return folderOnRight ? (width - reach)...width : 0...reach
     }
     // Width of the right-hand extras with the gaps before them.
@@ -249,7 +256,7 @@ struct CompactView: View {
         if timerText != nil { widths.append(timerWidth) }
         if awake { widths.append(Self.iconWidth) }
         if lowDevice { widths.append(Self.iconWidth) }
-        return widths.reduce(0) { $0 + 8 + $1 }
+        return widths.reduce(0) { $0 + gap + $1 }
     }
     private func faint(_ text: String, _ width: CGFloat) -> some View {
         Text(text).font(.system(size: 10, design: .monospaced)).frame(width: width).opacity(0.65)
@@ -276,31 +283,36 @@ struct CompactView: View {
 
     // Unless fitted, both ears share one width so the bar stays centred on the notch, in line with the panel below.
     // The offender sits in the right ear, next to the shorter text, to keep that shared width small.
-    var leftEar: CGFloat { 2 * Self.earPadding + (fitted ? leftWidth : max(leftWidth, rightWidth)) }
-    var rightEar: CGFloat { 2 * Self.earPadding + (fitted ? rightWidth : max(leftWidth, rightWidth)) }
+    var leftEar: CGFloat { 2 * earPadding + (fitted ? leftWidth : max(leftWidth, rightWidth)) }
+    var rightEar: CGFloat { 2 * earPadding + (fitted ? rightWidth : max(leftWidth, rightWidth)) }
+
+    // A faint dot in the middle of the gap before a reading; drawn over it, so it takes no room of its own.
+    private var dot: some View {
+        Circle().fill(Color.primary.opacity(tight ? 0.3 : 0)).frame(width: 2, height: 2).offset(x: -1)
+    }
 
     private func offenderText(_ process: ProcessSample) -> some View {
         Text(process.name).truncationMode(.tail).frame(width: offenderWidth(process))
     }
 
     var body: some View {
-        HStack(spacing: notchWidth > 0 ? 0 : 8) {
+        HStack(spacing: notchWidth > 0 ? 0 : tight ? 4 : 8) {
             if notchWidth > 0 {
-                HStack(spacing: 4) {
-                    if hasFolder && !folderOnRight { folderSign.padding(.trailing, 4) }
-                    if !rings.isEmpty { ringRow.padding(.trailing, 4) }
-                    Text(cpuText).frame(width: cpuWidth)
-                    Text(gpuText).frame(width: gpuWidth).padding(.leading, 4)
-                    if let temperatureText { faint(temperatureText, temperatureWidth).padding(.leading, 4) }
+                HStack(spacing: half) {
+                    if hasFolder && !folderOnRight { folderSign.padding(.trailing, half) }
+                    if !rings.isEmpty { ringRow.padding(.trailing, half) }
+                    Text(cpuText).frame(width: cpuWidth, alignment: tight ? .trailing : .center)
+                    Text(gpuText).frame(width: gpuWidth, alignment: tight ? .leading : .center).padding(.leading, half).overlay(alignment: .leading) { dot }
+                    if let temperatureText { faint(temperatureText, temperatureWidth).padding(.leading, half).overlay(alignment: .leading) { dot } }
                 }
                 .frame(width: leftEar)
                 Color.clear.frame(width: notchWidth)
-                HStack(spacing: 4) {
-                    Text(ramText).frame(width: ramWidth)
-                    if let powerText { Text(powerText).frame(width: powerWidth).padding(.leading, 4) }
-                    tail.padding(.leading, 4)
+                HStack(spacing: half) {
+                    Text(ramText).frame(width: ramWidth, alignment: tight ? .trailing : .center)
+                    if let powerText { Text(powerText).frame(width: powerWidth, alignment: tight ? .leading : .center).padding(.leading, half).overlay(alignment: .leading) { dot } }
+                    tail.padding(.leading, half)
                     if let offender { offenderText(offender) }
-                    if folderOnRight { folderSign.padding(.leading, 4) }
+                    if folderOnRight { folderSign.padding(.leading, half) }
                 }
                 .frame(width: rightEar)
             } else {
@@ -332,7 +344,7 @@ struct CompactView: View {
         // Warnings do not recolour the bar: tinted text is hard to read there, above all on white glass.
         .foregroundStyle(barColor.ink(textColor))
         .shadow(color: glows ? barColor.halo : .clear, radius: glows ? 2 : 0)
-        .padding(.horizontal, (notchWidth > 0 ? 0 : 12) + flare + swell.width)
+        .padding(.horizontal, (notchWidth > 0 ? 0 : pillPadding) + flare + swell.width)
         .frame(height: height + swell.height)
         .background {
             outline.fill(barColor.color(opacity: opacity))

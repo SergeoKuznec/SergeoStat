@@ -161,6 +161,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         root.showDevices = Extra.devices.isOn
         root.hasFolder = FolderShortcuts.barSlot != nil
         root.fitted = FittedBar.isOn
+        root.tight = CompactBar.isOn && CGDisplayIsBuiltin(screen.displayID) != 0
         root.openFolder = { [weak header] in header?.cornerClicked?() }
         root.togglePanel = { [weak self] in self?.togglePin() }
         if Extra.aiLimits.isOn && Extra.aiLimitsInBar.isOn {
@@ -907,6 +908,7 @@ private extension NSScreen {
         let mainItem=NSMenuItem(title:"Main display",action:nil,keyEquivalent:"");let mainMenu=NSMenu()
         for (title, on, action, tip) in [("Black design", MainScreenBlack.isOn, #selector(toggleMainBlack), "The built-in screen stays black, whatever the bar colour"),
                                          ("Fitted bar", FittedBar.isOn, #selector(toggleFitted), "Beside the notch, each side is only as wide as what it shows"),
+                                         ("Compact bar", CompactBar.isOn, #selector(toggleCompact), "Readings closer together, with faint dots between them"),
                                          ("Bar only on this screen", MainScreenOnly.isOn, #selector(toggleMainOnly), "No bar on other monitors")] {
             let item=NSMenuItem(title:title,action:action,keyEquivalent:"");item.target=self;item.state=on ? .on:.off;item.toolTip=tip;mainMenu.addItem(item) }
         mainItem.submenu=mainMenu;menu.addItem(mainItem)
@@ -1000,6 +1002,7 @@ private extension NSScreen {
     }
     @objc func selectBarColor(_ item:NSMenuItem) { if let color=(item.representedObject as? String).flatMap(BarColor.init) { BarColor.current=color;widgets.forEach { $0.refresh() } } }
     @objc func toggleFitted() { FittedBar.isOn.toggle();widgets.forEach { $0.refresh() } }
+    @objc func toggleCompact() { CompactBar.isOn.toggle();widgets.forEach { $0.refresh() } }
     @objc func toggleMainOnly() { MainScreenOnly.isOn.toggle();rebuild() }
     @objc func toggleMainBlack() { MainScreenBlack.isOn.toggle();widgets.forEach { $0.refresh() } }
     @objc func selectTextColor(_ item:NSMenuItem) { if let color=(item.representedObject as? String).flatMap(TextColor.init) { TextColor.current=color;widgets.forEach { $0.refresh() } } }
