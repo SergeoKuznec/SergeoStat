@@ -539,7 +539,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
 
     private func updateCompact() {
         var root = CompactView(sample: monitor.sample, notchWidth: notchWidth, height: headerHeight, style: BarStyle.current, attached: isExpanded,
-                               barColor: barColor, textColor: TextColor.current, showOffender: OffenderName.isShown,
+                               barColor: barColor, textColor: TextColor.current, showOffender: false,
                                alerts: !Alerts.muted, showPower: PowerReading.isShown)
         root.barOpacity = barOpacity
         let builtIn = CGDisplayIsBuiltin(screen.displayID) != 0
@@ -1001,6 +1001,10 @@ private extension NSScreen {
     let monitor = Monitor()
     var widgets: [ScreenWidget] = []
     lazy var demo = Demo(self)
+    private var alertSub: AnyCancellable?
+    private var lastAlert = 0
+    // A warning has begun and the bubble that names the heaviest process waits for a fresh list of processes.
+    private var alertSince: Date?
     var observers: [(NotificationCenter, NSObjectProtocol)] = []
     var restoreTimer: Timer?
     private var rebuildWork: DispatchWorkItem?
@@ -1011,6 +1015,7 @@ private extension NSScreen {
         Demo.recoverAfterCrash()
         FirstRun.apply()
         monitor.start()
+        alertSub = monitor.$sample.sink { [weak self] sample in DispatchQueue.main.async { self?.noteAlert(sample) } }
         rebuild()
         startExtras()
         // An open panel already shows the result.
@@ -1452,7 +1457,7 @@ private extension NSScreen {
         menu.addItem(extrasMenu())
         let muted=NSMenuItem(title:"No alerts",action:#selector(toggleAlerts),keyEquivalent:"");muted.target=self;muted.state=Alerts.muted ? .on:.off;menu.addItem(muted)
         // Greyed out while alerts are off: there is no warning to name a process in.
-        let offender=NSMenuItem(title:"Process name in bar on warnings",action:Alerts.muted ? nil:#selector(toggleOffender),keyEquivalent:"");offender.target=self;offender.state=OffenderName.isShown ? .on:.off;menu.addItem(offender)
+        let offender=NSMenuItem(title:"Process name on warnings (bubble)",action:Alerts.muted ? nil:#selector(toggleOffender),keyEquivalent:"");offender.target=self;offender.state=OffenderName.isShown ? .on:.off;menu.addItem(offender)
         let update=NSMenuItem(title:installing ? "Updating…" : available.map { "Update to \($0.version)…" } ?? "Check for updates",action:installing ? nil:#selector(updateNow),keyEquivalent:"");update.target=self;menu.addItem(update)
         let automatic=NSMenuItem(title:"Check for updates automatically",action:#selector(toggleUpdateCheck),keyEquivalent:"");automatic.target=self;automatic.state=Updater.checksAutomatically ? .on:.off;menu.addItem(automatic)
         let silent=NSMenuItem(title:"Install updates automatically",action:#selector(toggleSilentUpdate),keyEquivalent:"");silent.target=self;silent.state=Updater.installsAutomatically && Updater.checksAutomatically ? .on:.off;silent.toolTip="A new version installs itself and restarts the app, when it is not in use";menu.addItem(silent)
@@ -1583,6 +1588,26 @@ private extension NSScreen {
         restoreTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.unhide() }
         }
+    }
+    // When a warning begins or grows worse, a bubble names the process that weighs most: by memory when memory is
+    // the trouble, by processor otherwise. `WindowServer` and `kernel_task` are never named: they cannot be quit.
+    private func noteAlert(_ sample: Sample) {
+        let rose = sample.alert > lastAlert
+        lastAlert = sample.alert
+        if sample.alert == 0 || Alerts.muted || !OffenderName.isShown { alertSince = nil; return }
+        if rose { alertSince = Date() }
+        guard let since = alertSince else { return }
+        // The list of processes is read less often than the readings: wait for one taken after the warning began,
+        // and after fifteen seconds make do with what there is.
+        let fresh = sample.processesAt.map { $0 >= since } ?? false
+        guard fresh || Date().timeIntervalSince(since) > 15 else { return }
+        alertSince = nil
+        let memory = sample.pressure >= 2
+        guard let process = sample.processes.filter({ !["WindowServer", "kernel_task"].contains($0.name) }).max(by: { memory ? $0.memory < $1.memory : $0.cpu < $1.cpu }) else { return }
+        let name = process.name.count > 24 ? String(process.name.prefix(23)) + "…" : process.name
+        let text = memory ? "\(name) · \(bytes(process.memory)) RAM" : "\(name) · \(Int(process.cpu.rounded()))% CPU"
+        let target = widgets.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? widgets.first
+        target?.showDrop(text)
     }
     @objc func toggleAIAlarms() { AILimits.alarmsOff.toggle() }
     @objc func toggleDemo() { demo.toggle() }
