@@ -17,6 +17,13 @@ import AppKit
     // Set when you drag the bubble in the corner somewhere else: it stays there until a place beside the bar is free.
     private var moved = false
     private var lastSet = NSRect.zero
+    // In the corner the bubble rises out of the way of what is under it while the pointer rests on it.
+    private var lifted = false
+    private var hoverTimer: Timer?
+    private var liftFrames: Timer?
+    private var mouseMonitor: Any?
+    private var drag: (mouse: NSPoint, origin: NSPoint, active: Bool)?
+    static let liftHeight: CGFloat = 80
     private static let flightTime: TimeInterval = 0.75
     static let size = TimerChipView.size
 
@@ -34,8 +41,6 @@ import AppKit
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
-        // Only in the corner: beside the bar it keeps to its place.
-        panel.isMovableByWindowBackground = false
     }
 
     var isShown: Bool { panel.isVisible }
@@ -45,14 +50,14 @@ import AppKit
     // `from`: where it came from, such as the bubble that asked for the minutes.
     func show(from: NSRect?) {
         guard !panel.isVisible else { return }
-        let view = TimerChipView(state: state, barColor: .current, textColor: .current, opacity: BarColor.current.opacity, stop: { Countdown.shared.stop() })
+        let view = TimerChipView(state: state, stop: { Countdown.shared.stop() })
         panel.contentView = FirstMouseHostingView(rootView: view)
         state.side = chooseSide()
         moved = false
+        syncColors()
         guard let target = spot(state.side) else { return }
         panel.setFrame(target, display: true)
         lastSet = target
-        panel.isMovableByWindowBackground = state.side == .corner
         if let from, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             panel.setFrame(NSRect(x: from.midX - target.width / 2, y: from.midY - target.height / 2, width: target.width, height: target.height), display: true)
             panel.alphaValue = 0
@@ -64,9 +69,128 @@ import AppKit
         freeCount = 0
         poll = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.follow() } }
         poll?.tolerance = 0.1
+        lifted = false
+        let hover = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.watchPointer() } }
+        RunLoop.main.add(hover, forMode: .common)
+        hoverTimer = hover
+        // The panel never takes the mouse itself, so the drag is read here, from the events sent to it.
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+            MainActor.assumeIsolated { self?.mouse(event) ?? event }
+        }
+    }
+
+    // The bubble itself, without the empty window around it.
+    nonisolated static func bubbleRect(_ place: NSRect, side: ChipSide) -> NSRect {
+        NSRect(x: place.minX + TimerChipView.capsuleLeft(side), y: place.maxY - TimerChipView.capsuleY - TimerChipView.capsuleHeight,
+               width: TimerChipView.capsuleWidth, height: TimerChipView.capsuleHeight)
+    }
+
+    // Where the bubble stands in the corner: raised while the pointer is on it.
+    private func rest(_ side: ChipSide) -> NSRect? {
+        guard var place = spot(side) else { return nil }
+        if side == .corner && lifted { place.origin.y += Self.liftHeight }
+        return place
+    }
+
+    private func watchPointer() {
+        guard panel.isVisible, state.side == .corner, !moved, drag == nil, flight == nil,
+              let low = spot(.corner) else { return }
+        let point = NSEvent.mouseLocation
+        let down = Self.bubbleRect(low, side: .corner).insetBy(dx: -4, dy: -4)
+        var zone = down
+        if lifted { zone = zone.union(Self.bubbleRect(low.offsetBy(dx: 0, dy: Self.liftHeight), side: .corner).insetBy(dx: -6, dy: -6)) }
+        let inside = zone.contains(point)
+        if inside == lifted { return }
+        lifted = inside
+        if let target = rest(.corner) { glide(to: target) }
+    }
+
+    // A quick move, for the rise and the drop.
+    private func glide(to target: NSRect) {
+        liftFrames?.invalidate()
+        lastSet = target
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { panel.setFrame(target, display: true); return }
+        let from = panel.frame.origin, start = ProcessInfo.processInfo.systemUptime
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { return timer.invalidate() }
+                let p = min(1, (ProcessInfo.processInfo.systemUptime - start) / 0.18)
+                let e = CGFloat(1 - pow(1 - p, 3))
+                self.panel.setFrameOrigin(NSPoint(x: (from.x + (target.minX - from.x) * e).rounded(), y: (from.y + (target.minY - from.y) * e).rounded()))
+                if p >= 1 { timer.invalidate(); self.liftFrames = nil }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        liftFrames = timer
+    }
+
+    // Drag with the mouse, in the corner only. A click that does not move still reaches the stop button.
+    private func mouse(_ event: NSEvent) -> NSEvent? {
+        guard event.window === panel, state.side == .corner else { return event }
+        let point = NSEvent.mouseLocation
+        switch event.type {
+        case .leftMouseDown:
+            drag = (point, panel.frame.origin, false)
+            return event
+        case .leftMouseDragged:
+            guard var current = drag else { return event }
+            if !current.active {
+                guard hypot(point.x - current.mouse.x, point.y - current.mouse.y) > 3 else { return event }
+                current.active = true
+                moved = true
+                lifted = false
+                liftFrames?.invalidate()
+                liftFrames = nil
+                flight = nil
+            }
+            panel.setFrameOrigin(NSPoint(x: current.origin.x + point.x - current.mouse.x, y: current.origin.y + point.y - current.mouse.y))
+            lastSet = panel.frame
+            drag = current
+            return nil
+        case .leftMouseUp:
+            let was = drag?.active == true
+            drag = nil
+            return was ? nil : event
+        default:
+            return event
+        }
+    }
+
+    // When the time is up the bubble swells slightly and settles, three times and slowly, to be noticed.
+    private var pulseFrames: Timer?
+    static let pulseCount = 3
+    static let pulseTime: TimeInterval = 1.1
+    func pulse() {
+        guard panel.isVisible else { return }
+        pulseFrames?.invalidate()
+        pulseFrames = nil
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return }
+        let start = ProcessInfo.processInfo.systemUptime, total = Self.pulseTime * Double(Self.pulseCount)
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { return timer.invalidate() }
+                let t = ProcessInfo.processInfo.systemUptime - start
+                if t >= total { self.state.scale = 1; timer.invalidate(); self.pulseFrames = nil; return }
+                // Rises and falls once per beat.
+                self.state.scale = 1 + 0.15 * CGFloat(0.5 - 0.5 * cos(2 * .pi * t / Self.pulseTime))
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        pulseFrames = timer
     }
 
     func hide() {
+        pulseFrames?.invalidate()
+        pulseFrames = nil
+        state.scale = 1
+        hoverTimer?.invalidate()
+        hoverTimer = nil
+        liftFrames?.invalidate()
+        liftFrames = nil
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
+        drag = nil
+        lifted = false
         poll?.invalidate()
         poll = nil
         frames?.invalidate()
@@ -102,9 +226,7 @@ import AppKit
 
     // Is the bubble's place, with a little room round it, covered by one of these frames?
     nonisolated static func covered(_ place: NSRect, side: ChipSide, by others: [NSRect]) -> Bool {
-        let x = TimerChipView.capsuleLeft(side)
-        let bubble = NSRect(x: place.minX + x, y: place.maxY - TimerChipView.capsuleY - TimerChipView.capsuleHeight,
-                            width: TimerChipView.capsuleWidth, height: TimerChipView.capsuleHeight).insetBy(dx: -6, dy: -6)
+        let bubble = bubbleRect(place, side: side).insetBy(dx: -6, dy: -6)
         return others.contains { $0.intersects(bubble) }
     }
 
@@ -118,10 +240,23 @@ import AppKit
         return .corner
     }
 
+    // The built-in screen can be kept black whatever the bar colour is; the bubble follows the bar on its own screen.
+    private func syncColors() {
+        let screen = panel.screen ?? NSScreen.main
+        let id = (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+        let kept = MainScreenBlack.isOn && id != 0 && CGDisplayIsBuiltin(id) != 0
+        let bar: BarColor = kept ? .black : .current
+        if state.barColor != bar { state.barColor = bar }
+        if state.textColor != TextColor.current { state.textColor = TextColor.current }
+        let opacity = kept ? 1 : BarColor.current.opacity
+        if state.opacity != opacity { state.opacity = opacity }
+    }
+
     private func follow() {
         guard panel.isVisible else { return }
+        syncColors()
         // A frame that is not the one set last is the work of the mouse.
-        if state.side == .corner, flight == nil, !moved, hypot(panel.frame.minX - lastSet.minX, panel.frame.minY - lastSet.minY) > 3 { moved = true }
+        if state.side == .corner, flight == nil, !moved, liftFrames == nil, drag == nil, hypot(panel.frame.minX - lastSet.minX, panel.frame.minY - lastSet.minY) > 3 { moved = true }
         let want = chooseSide()
         if state.side == .corner, want == .corner, moved { return }
         if want.rawValue > state.side.rawValue {
@@ -133,8 +268,8 @@ import AppKit
             if freeCount >= 2 { freeCount = 0; move(to: want) }
         } else {
             freeCount = 0
-            if let target = spot(state.side) {
-                if flight != nil { flight?.to = target; lastSet = target } else if panel.frame != target { panel.setFrame(target, display: true); lastSet = target }
+            if let target = rest(state.side) {
+                if flight != nil { flight?.to = target; lastSet = target } else if panel.frame != target, liftFrames == nil { panel.setFrame(target, display: true); lastSet = target }
             }
         }
     }
@@ -142,7 +277,9 @@ import AppKit
     private func move(to side: ChipSide) {
         state.side = side
         moved = false
-        panel.isMovableByWindowBackground = side == .corner
+        lifted = false
+        liftFrames?.invalidate()
+        liftFrames = nil
         if let target = spot(side) { fly(to: target) }
     }
 

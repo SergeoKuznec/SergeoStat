@@ -150,7 +150,10 @@ struct TimerBubbleView: View {
 // The running timer in "bubble" mode: a bubble with two small circles leading to it from the bar, like a notification,
 // with a light shadow under it. When there is no free place beside the bar the circles go and it rests in a corner.
 enum ChipSide: Int { case right, left, corner }
-@MainActor final class ChipState: ObservableObject { @Published var side = ChipSide.right }
+@MainActor final class ChipState: ObservableObject { @Published var side = ChipSide.right; @Published var scale: CGFloat = 1
+    // The colours of the bar, kept up to date while the bubble stands: it is always the colour of the panel.
+    @Published var barColor = BarColor.current; @Published var textColor = TextColor.current; @Published var opacity = BarColor.current.opacity
+}
 
 struct TimerChipView: View {
     // The window is always this size; the bubble keeps its place in it, so a flight is a plain move.
@@ -163,12 +166,10 @@ struct TimerChipView: View {
     static func capsuleLeft(_ side: ChipSide) -> CGFloat { side == .left ? capsuleXLeft : capsuleX }
 
     @ObservedObject var state: ChipState
-    let barColor: BarColor
-    let textColor: TextColor
-    var opacity: Double
     let stop: () -> Void
-    private var ink: Color { barColor.ink(textColor) }
-    private var fill: Color { barColor.color(opacity: max(opacity, 0.92)) }
+    private var barColor: BarColor { state.barColor }
+    private var ink: Color { state.barColor.ink(state.textColor) }
+    private var fill: Color { state.barColor.color(opacity: max(state.opacity, 0.92)) }
 
     var body: some View {
         let left = state.side == .left
@@ -202,6 +203,7 @@ struct TimerChipView: View {
                 .frame(width: Self.capsuleWidth, height: Self.capsuleHeight)
                 .background(Capsule().fill(fill).shadow(color: .black.opacity(0.28), radius: 6, y: 3))
             }
+            .scaleEffect(state.scale)
             .offset(x: Self.capsuleLeft(state.side), y: Self.capsuleY)
         }
         .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)

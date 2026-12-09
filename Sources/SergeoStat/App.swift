@@ -1235,6 +1235,7 @@ private extension NSScreen {
             // A timer that ends while the bar is hidden brings it back.
             self?.unhide()
             self?.wobble(times: 3)
+            self?.chip.pulse()
         }
         KeepAwake.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
         AILimits.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
