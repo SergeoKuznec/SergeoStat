@@ -290,8 +290,8 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     // The answer of a speed check or an AI limit: two small circles roll out from the end of the bar, to the right and
     // down, then a bubble with the figures. It stays five seconds with a ring running down, and goes back the same way.
     private static let dropStay: TimeInterval = 5
-    private static let dropIn: TimeInterval = 0.7
-    private static let dropOut: TimeInterval = 0.55
+    private static let dropIn: TimeInterval = 0.95
+    private static let dropOut: TimeInterval = 0.7
     private var dropHost: DisplayHostingView<DropView>?
     private var dropSize = NSSize.zero
     private var dropText = ""
@@ -329,7 +329,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         (drop.contentView as? DropContainer)?.bubble = NSRect(x: DropView.bubbleLeft, y: 0, width: dropSize.width - DropView.bubbleLeft, height: DropView.bubbleHeight + 4)
         // Under the end of the bar, kept on the screen.
         let x = min(compactRest.maxX - 46, screen.frame.maxX - dropSize.width - 6)
-        drop.setFrame(NSRect(x: x.rounded(), y: compactRest.minY - dropSize.height, width: dropSize.width, height: dropSize.height), display: false)
+        drop.setFrame(NSRect(x: x.rounded(), y: compactRest.minY - dropSize.height + DropView.lift, width: dropSize.width, height: dropSize.height), display: false)
         drop.orderFrontRegardless()
         if dropFrames == nil { dropFrames = repeatingTimer(1.0 / 60) { $0.dropFrame() } }
         dropFrame()
@@ -358,7 +358,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         var left = min(Self.dropStay, max(0, dropStart + Self.dropIn + Self.dropStay - now))
         if now < backAt {
             let t = now - dropStart
-            dropGrown = still ? (1, 1, 1) : (ease(t / 0.2), ease((t - 0.14) / 0.22), spring((t - 0.32) / 0.38))
+            dropGrown = still ? (1, 1, 1) : (ease(t / 0.38), ease((t - 0.14) / 0.42), spring((t - 0.34) / 0.6))
         } else {
             let r = (now - backAt) / Self.dropOut
             if r >= 1 || still { return endDrop() }

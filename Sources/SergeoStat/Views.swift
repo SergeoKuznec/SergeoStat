@@ -113,7 +113,9 @@ struct DropView: View {
     static let bubbleHeight: CGFloat = 40
     static let bubbleLeft: CGFloat = 34
     static let bubbleTop: CGFloat = 26
-    static let height: CGFloat = bubbleTop + bubbleHeight + 4
+    // The window reaches up over the end of the bar, so that the circles come out from behind its edge.
+    static let lift: CGFloat = 14
+    static let height: CGFloat = lift + bubbleTop + bubbleHeight + 4
     let text: String
     // For an AI limit: whose it is and how much is used, shown as its ring.
     var service: AIService?
@@ -128,13 +130,25 @@ struct DropView: View {
     private var fill: Color { barColor.color(opacity: max(opacity, 0.9)) }
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Circle().fill(fill).frame(width: 7, height: 7).scaleEffect(grown.0).offset(x: 10.5, y: 4.5)
-            Circle().fill(fill).frame(width: 13, height: 13).scaleEffect(grown.1).offset(x: 20.5, y: 9.5)
+            dot(7, from: CGPoint(x: 4, y: -4), via: CGPoint(x: 16, y: -5), to: CGPoint(x: 14, y: 8), grown.0)
+            dot(13, from: CGPoint(x: 8, y: -2), via: CGPoint(x: 30, y: -4), to: CGPoint(x: 27, y: 16), grown.1)
+            let at = Self.arc(CGPoint(x: 24, y: 8), CGPoint(x: 38, y: 8), CGPoint(x: Self.bubbleLeft, y: Self.bubbleTop), min(1, grown.2))
             bubble.scaleEffect(grown.2, anchor: .topLeading).opacity(min(1, Double(grown.2) * 3))
-                .offset(x: Self.bubbleLeft, y: Self.bubbleTop)
+                .offset(x: at.x, y: at.y + Self.lift)
         }
         .frame(width: Self.bubbleLeft + bubbleWidth, height: Self.height, alignment: .topLeading)
         .environment(\.colorScheme, barColor.isLight ? .light : .dark)
+    }
+    // A circle that rolls along a small arc from behind the bar to its place, growing as it goes.
+    private func dot(_ size: CGFloat, from: CGPoint, via: CGPoint, to: CGPoint, _ t: CGFloat) -> some View {
+        let at = Self.arc(from, via, to, t)
+        return Circle().fill(fill).frame(width: size, height: size).scaleEffect(max(0.01, t))
+            .offset(x: at.x - size / 2, y: at.y - size / 2 + Self.lift)
+    }
+    // Quadratic curve from `a` to `b`, drawn towards `c`.
+    static func arc(_ a: CGPoint, _ c: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint {
+        let u = 1 - t
+        return CGPoint(x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y)
     }
     var bubbleWidth: CGFloat { content.fittingWidth + 36 }
     private var content: DropContent { DropContent(text: text, service: service, used: used, secondsLeft: secondsLeft, total: total, ink: barColor.ink(textColor)) }
