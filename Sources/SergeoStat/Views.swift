@@ -107,63 +107,73 @@ struct PanelShape: Shape {
         return p
     }
 }
-// A drop hanging from the bar: melts into it at the top, rounded below.
-struct DropShape: Shape {
-    static let fillet: CGFloat = 8
-    var radius: CGFloat = 14
-    func path(in r: CGRect) -> Path {
-        let w = r.maxX, h = r.maxY, f = Self.fillet
-        var p = Path()
-        p.move(to: .zero)
-        p.addLine(to: CGPoint(x: w, y: 0))
-        p.addQuadCurve(to: CGPoint(x: w - f, y: f), control: CGPoint(x: w - f, y: 0))
-        p.addLine(to: CGPoint(x: w - f, y: h - radius))
-        p.addQuadCurve(to: CGPoint(x: w - f - radius, y: h), control: CGPoint(x: w - f, y: h))
-        p.addLine(to: CGPoint(x: f + radius, y: h))
-        p.addQuadCurve(to: CGPoint(x: f, y: h - radius), control: CGPoint(x: f, y: h))
-        p.addLine(to: CGPoint(x: f, y: f))
-        p.addQuadCurve(to: .zero, control: CGPoint(x: f, y: 0))
-        p.closeSubpath()
-        return p
-    }
-}
-
-// The answer of a speed check that ended while the panel was shut, with the seconds left before it goes back.
+// The answer of a speed check or an AI limit, as a thought bubble: two small circles roll out from the end of the
+// bar, to the right and down, then the bubble with the figures and the seconds left before it goes back.
 struct DropView: View {
-    static let height: CGFloat = 40
+    static let bubbleHeight: CGFloat = 40
+    static let bubbleLeft: CGFloat = 34
+    static let bubbleTop: CGFloat = 26
+    static let height: CGFloat = bubbleTop + bubbleHeight + 4
     let text: String
     // For an AI limit: whose it is and how much is used, shown as its ring.
     var service: AIService?
     var used: Double?
     var secondsLeft: Double
     var total: Double
+    // How far each piece is out, 0...1: the small circle, the bigger one, the bubble.
+    var grown: (CGFloat, CGFloat, CGFloat) = (1, 1, 1)
     var barColor = BarColor.black
     var textColor = TextColor.white
     var opacity: Double = 1
+    private var fill: Color { barColor.color(opacity: max(opacity, 0.9)) }
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Circle().fill(fill).frame(width: 7, height: 7).scaleEffect(grown.0).offset(x: 10.5, y: 4.5)
+            Circle().fill(fill).frame(width: 13, height: 13).scaleEffect(grown.1).offset(x: 20.5, y: 9.5)
+            bubble.scaleEffect(grown.2, anchor: .topLeading).opacity(min(1, Double(grown.2) * 3))
+                .offset(x: Self.bubbleLeft, y: Self.bubbleTop)
+        }
+        .frame(width: Self.bubbleLeft + bubbleWidth, height: Self.height, alignment: .topLeading)
+        .environment(\.colorScheme, barColor.isLight ? .light : .dark)
+    }
+    var bubbleWidth: CGFloat { content.fittingWidth + 36 }
+    private var content: DropContent { DropContent(text: text, service: service, used: used, secondsLeft: secondsLeft, total: total, ink: barColor.ink(textColor)) }
+    private var bubble: some View {
+        content.frame(height: Self.bubbleHeight).padding(.horizontal, 18).background(Capsule().fill(fill))
+    }
+}
+
+struct DropContent: View {
+    let text: String
+    var service: AIService?
+    var used: Double?
+    var secondsLeft: Double
+    var total: Double
+    var ink: Color
+    // The width the content wants, measured rather than guessed.
+    var fittingWidth: CGFloat {
+        let host = NSHostingView(rootView: DropContent(text: text, service: service, used: used, secondsLeft: total, total: total, ink: ink))
+        return ceil(host.fittingSize.width)
+    }
     var body: some View {
         HStack(spacing: 9) {
             if let service { UsageRing(service: service, used: used, size: 20) }
             Text(text)
             ZStack {
-                Circle().stroke(Color.primary.opacity(0.2), lineWidth: 1.5)
+                Circle().stroke(ink.opacity(0.25), lineWidth: 1.5)
                 Circle().trim(from: 0, to: max(0, min(1, secondsLeft / total)))
-                    .stroke(Color.primary.opacity(0.75), style: StrokeStyle(lineWidth: 1.5, lineCap: .round)).rotationEffect(.degrees(-90))
+                    .stroke(ink.opacity(0.85), style: StrokeStyle(lineWidth: 1.5, lineCap: .round)).rotationEffect(.degrees(-90))
                 Text("\(Int(max(0, secondsLeft).rounded(.up)))").font(.system(size: 8, weight: .semibold, design: .rounded))
             }
             .frame(width: 14, height: 14)
-            // A click anywhere on the drop folds it back.
+            // A click on the bubble folds it back.
             Image(systemName: "chevron.up.2").font(.system(size: 9, weight: .semibold)).opacity(0.6)
         }
         .monospacedDigit()
         .lineLimit(1)
         .fixedSize()
         .font(.system(size: 11, weight: .medium, design: .monospaced))
-        .foregroundStyle(barColor.ink(textColor))
-        .padding(.horizontal, DropShape.fillet + 14)
-        .padding(.top, DropShape.fillet - 3)
-        .frame(height: Self.height)
-        .background { DropShape().fill(barColor.color(opacity: opacity)) }
-        .environment(\.colorScheme, barColor.isLight ? .light : .dark)
+        .foregroundStyle(ink)
     }
 }
 // What makes the glass look like a pane rather than a tint: a thin lit edge and glare in the corners the light catches.

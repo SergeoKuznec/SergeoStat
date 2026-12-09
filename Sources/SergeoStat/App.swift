@@ -7,11 +7,13 @@ final class FloatingPanel: NSPanel {
     override var canBecomeKey:Bool { false }
     override var canBecomeMain:Bool { false }
 }
-// The drop's own view: a click on it sends the drop back at once.
+// The drop's own view: a click on the bubble sends it back at once.
 final class DropContainer: NSView {
     var clicked: (() -> Void)?
+    // Where the bubble stands; the rest of the window is clear air.
+    var bubble = NSRect.zero
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { clicked?() }
+    override func mouseDown(with event: NSEvent) { if bubble.contains(convert(event.locationInWindow, from: nil)) { clicked?() } }
 }
 final class TrackingView: NSView {
     var entered:(()->Void)?;var exited:(()->Void)?;var clicked:(()->Void)?;var menuProvider:(()->NSMenu)?
@@ -285,13 +287,12 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         return header.uncoverZone?.contains(point.x - compact.frame.minX) == true && point.y >= compact.frame.minY - 1
     }
 
-    // The answer of a speed check that ended while the panel was shut: a drop slides out from under the bar, stays
-    // five seconds with a ring running down, and slides back.
-    private static let dropSlide: TimeInterval = 0.45
+    // The answer of a speed check or an AI limit: two small circles roll out from the end of the bar, to the right and
+    // down, then a bubble with the figures. It stays five seconds with a ring running down, and goes back the same way.
     private static let dropStay: TimeInterval = 5
-    private var dropBody: NSView?
+    private static let dropIn: TimeInterval = 0.7
+    private static let dropOut: TimeInterval = 0.55
     private var dropHost: DisplayHostingView<DropView>?
-    private var dropGlass: GlassView?
     private var dropSize = NSSize.zero
     private var dropText = ""
     private var dropService: AIService?
@@ -299,47 +300,43 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private var dropQueue: [(text: String, service: AIService?, used: Double?)] = []
     private var dropStart: TimeInterval = 0
     private var dropRetract: TimeInterval?
-    private var dropFrom: CGFloat = 1
+    // How far out the three pieces were when it was sent back.
+    private var dropFrom: (CGFloat, CGFloat, CGFloat) = (1, 1, 1)
     private var dropFrames: Timer?
-    private var dropOpen: CGFloat = 0
+    private var dropGrown: (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
 
     func showDrop(_ text: String, service: AIService? = nil, used: Double? = nil) {
         guard NSApp.modalWindow == nil, !isExpanded else { return }
-        // One drop at a time: the next waits for the one on show to go back.
+        // One at a time: the next waits for the one on show to go back.
         if dropFrames != nil { dropQueue.append((text, service, used)); return }
         dropText = text
         dropService = service
         dropUsed = used
         dropStart = ProcessInfo.processInfo.systemUptime
         dropRetract = nil
-        dropFrom = 1
-        if dropBody == nil {
+        dropGrown = (0, 0, 0)
+        if !(drop.contentView is DropContainer) {
             let container = DropContainer()
             container.clicked = { [weak self] in self?.retractDrop() }
-            container.wantsLayer = true
-            container.layer?.masksToBounds = true
             drop.contentView = container
-            let body = NSView()
-            container.addSubview(body)
-            dropBody = body
         }
         let host = DisplayHostingView(rootView: dropView(left: Self.dropStay))
         dropHost?.removeFromSuperview()
-        dropBody?.addSubview(host)
+        drop.contentView?.addSubview(host)
         dropHost = host
-        let fitting = host.fittingSize
-        dropSize = NSSize(width: ceil(fitting.width), height: DropView.height)
+        dropSize = NSSize(width: ceil(DropView.bubbleLeft + dropView(left: Self.dropStay).bubbleWidth), height: DropView.height)
         host.frame = NSRect(origin: .zero, size: dropSize)
-        dropBody?.frame.size = dropSize
-        glaze(&dropGlass, in: dropBody!, shape: DropShape(), size: dropSize, on: barColor.blurs(opacity: barOpacity), light: barColor.isLight, density: barColor.density(opacity: barOpacity))
-        dropOpen = 0
+        (drop.contentView as? DropContainer)?.bubble = NSRect(x: DropView.bubbleLeft, y: 0, width: dropSize.width - DropView.bubbleLeft, height: DropView.bubbleHeight + 4)
+        // Under the end of the bar, kept on the screen.
+        let x = min(compactRest.maxX - 46, screen.frame.maxX - dropSize.width - 6)
+        drop.setFrame(NSRect(x: x.rounded(), y: compactRest.minY - dropSize.height, width: dropSize.width, height: dropSize.height), display: false)
         drop.orderFrontRegardless()
         if dropFrames == nil { dropFrames = repeatingTimer(1.0 / 60) { $0.dropFrame() } }
         dropFrame()
     }
 
     private func dropView(left: Double) -> DropView {
-        var view = DropView(text: dropText, service: dropService, used: dropUsed, secondsLeft: left, total: Self.dropStay, barColor: barColor, textColor: TextColor.current)
+        var view = DropView(text: dropText, service: dropService, used: dropUsed, secondsLeft: left, total: Self.dropStay, grown: dropGrown, barColor: barColor, textColor: TextColor.current)
         view.opacity = barOpacity
         return view
     }
@@ -348,26 +345,27 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private func retractDrop() {
         guard dropFrames != nil, dropRetract == nil else { return }
         dropRetract = ProcessInfo.processInfo.systemUptime
-        dropFrom = dropOpen
+        dropFrom = dropGrown
     }
 
     private func dropFrame() {
         let now = ProcessInfo.processInfo.systemUptime
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let backAt = dropRetract ?? dropStart + Self.dropSlide + Self.dropStay
+        let backAt = dropRetract ?? dropStart + Self.dropIn + Self.dropStay
+        // Out: the circles first, the bubble springs a little past its size. Back: the bubble, then the circles.
+        func ease(_ t: Double) -> CGFloat { let c = max(0, min(1, t)); return CGFloat(1 - pow(1 - c, 3)) }
+        func spring(_ t: Double) -> CGFloat { let c = max(0, min(1, t)); let k = 1.9; return CGFloat(1 + (k + 1) * pow(c - 1, 3) + k * pow(c - 1, 2)) }
+        var left = min(Self.dropStay, max(0, dropStart + Self.dropIn + Self.dropStay - now))
         if now < backAt {
-            let part = still ? 1 : min(1, (now - dropStart) / Self.dropSlide)
-            dropOpen = 1 - CGFloat(pow(1 - part, 3))
-            dropHost?.rootView = dropView(left: max(0, dropStart + Self.dropSlide + Self.dropStay - now))
+            let t = now - dropStart
+            dropGrown = still ? (1, 1, 1) : (ease(t / 0.2), ease((t - 0.14) / 0.22), spring((t - 0.32) / 0.38))
         } else {
-            let part = still ? 1 : min(1, (now - backAt) / Self.dropSlide)
-            if part >= 1 { return endDrop() }
-            dropOpen = dropFrom * CGFloat(pow(1 - part, 3))
+            let r = (now - backAt) / Self.dropOut
+            if r >= 1 || still { return endDrop() }
+            dropGrown = (min(dropFrom.0, 1 - ease((r - 0.55) / 0.45)), min(dropFrom.1, 1 - ease((r - 0.3) / 0.4)), min(dropFrom.2, 1 - ease(r / 0.55)))
+            left = min(Self.dropStay, max(0, dropStart + Self.dropIn + Self.dropStay - (dropRetract ?? now)))
         }
-        // The body keeps its size and is carried down by the window growing under it.
-        let height = (DropView.height * dropOpen).rounded()
-        drop.setFrame(NSRect(x: (compactRest.midX - dropSize.width / 2).rounded(), y: compactRest.minY - height, width: dropSize.width, height: height), display: true)
-        dropBody?.frame.origin = CGPoint(x: 0, y: height - DropView.height)
+        dropHost?.rootView = dropView(left: left)
     }
 
     private func endDrop(clearing: Bool = false) {
