@@ -439,6 +439,11 @@ enum KimiUsage {
     @Published private(set) var usage: [AIService: Usage] = [:]
     @Published private(set) var problem: [AIService: UsageProblem] = [:]
     var onChange: (() -> Void)?
+    // Called once when a service's 5 hour window passes this share used.
+    var onNearlyUsedUp: ((AIService, Limit) -> Void)?
+    static let warnAt = 95.0
+    // Services already told about, until their window is clearly below the line again.
+    private var warned: Set<AIService> = []
     private var timer: Timer?
     private var lastClaude: Date?
     private var lastKimi: Date?
@@ -456,6 +461,7 @@ enum KimiUsage {
             lastKimi = nil
             turn += 1
             problem = [:]
+            warned = []
             if !usage.isEmpty { usage = [:]; onChange?() }
             return
         }
@@ -500,6 +506,15 @@ enum KimiUsage {
         if askedKimi { next[.kimi] = kimi }
         next[.codex] = codex
         next = next.mapValues { Usage(session: $0.session?.now(), long: $0.long?.now(), monthly: $0.monthly) }
+        for (service, now) in next {
+            guard let session = now.session else { continue }
+            if session.used < Self.warnAt - 5 { warned.remove(service) }
+            else if session.used >= Self.warnAt, !warned.contains(service) {
+                warned.insert(service)
+                // What was already so at the first reading is not news.
+                if usage[service]?.session != nil { onNearlyUsedUp?(service, session) }
+            }
+        }
         guard next != usage else { return }
         usage = next
         onChange?()

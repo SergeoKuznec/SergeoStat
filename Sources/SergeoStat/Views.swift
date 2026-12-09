@@ -107,6 +107,65 @@ struct PanelShape: Shape {
         return p
     }
 }
+// A drop hanging from the bar: melts into it at the top, rounded below.
+struct DropShape: Shape {
+    static let fillet: CGFloat = 8
+    var radius: CGFloat = 14
+    func path(in r: CGRect) -> Path {
+        let w = r.maxX, h = r.maxY, f = Self.fillet
+        var p = Path()
+        p.move(to: .zero)
+        p.addLine(to: CGPoint(x: w, y: 0))
+        p.addQuadCurve(to: CGPoint(x: w - f, y: f), control: CGPoint(x: w - f, y: 0))
+        p.addLine(to: CGPoint(x: w - f, y: h - radius))
+        p.addQuadCurve(to: CGPoint(x: w - f - radius, y: h), control: CGPoint(x: w - f, y: h))
+        p.addLine(to: CGPoint(x: f + radius, y: h))
+        p.addQuadCurve(to: CGPoint(x: f, y: h - radius), control: CGPoint(x: f, y: h))
+        p.addLine(to: CGPoint(x: f, y: f))
+        p.addQuadCurve(to: .zero, control: CGPoint(x: f, y: 0))
+        p.closeSubpath()
+        return p
+    }
+}
+
+// The answer of a speed check that ended while the panel was shut, with the seconds left before it goes back.
+struct DropView: View {
+    static let height: CGFloat = 40
+    let text: String
+    // For an AI limit: whose it is and how much is used, shown as its ring.
+    var service: AIService?
+    var used: Double?
+    var secondsLeft: Double
+    var total: Double
+    var barColor = BarColor.black
+    var textColor = TextColor.white
+    var opacity: Double = 1
+    var body: some View {
+        HStack(spacing: 9) {
+            if let service { UsageRing(service: service, used: used, size: 20) }
+            Text(text)
+            ZStack {
+                Circle().stroke(Color.primary.opacity(0.2), lineWidth: 1.5)
+                Circle().trim(from: 0, to: max(0, min(1, secondsLeft / total)))
+                    .stroke(Color.primary.opacity(0.75), style: StrokeStyle(lineWidth: 1.5, lineCap: .round)).rotationEffect(.degrees(-90))
+                Text("\(Int(max(0, secondsLeft).rounded(.up)))").font(.system(size: 8, weight: .semibold, design: .rounded))
+            }
+            .frame(width: 14, height: 14)
+            // A click anywhere on the drop folds it back.
+            Image(systemName: "chevron.up.2").font(.system(size: 9, weight: .semibold)).opacity(0.6)
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .fixedSize()
+        .font(.system(size: 11, weight: .medium, design: .monospaced))
+        .foregroundStyle(barColor.ink(textColor))
+        .padding(.horizontal, DropShape.fillet + 14)
+        .padding(.top, DropShape.fillet - 3)
+        .frame(height: Self.height)
+        .background { DropShape().fill(barColor.color(opacity: opacity)) }
+        .environment(\.colorScheme, barColor.isLight ? .light : .dark)
+    }
+}
 // What makes the glass look like a pane rather than a tint: a thin lit edge and glare in the corners the light catches.
 struct GlassFinish: View {
     let outline: AnyShape

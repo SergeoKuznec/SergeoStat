@@ -7,6 +7,12 @@ final class FloatingPanel: NSPanel {
     override var canBecomeKey:Bool { false }
     override var canBecomeMain:Bool { false }
 }
+// The drop's own view: a click on it sends the drop back at once.
+final class DropContainer: NSView {
+    var clicked: (() -> Void)?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { clicked?() }
+}
 final class TrackingView: NSView {
     var entered:(()->Void)?;var exited:(()->Void)?;var clicked:(()->Void)?;var menuProvider:(()->NSMenu)?
     // Clicks within `cornerZone` have a meaning of their own.
@@ -76,11 +82,12 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private var expandedGlass: GlassView?
     private var outlineMask: CAShapeLayer?
     private let shadow = PanelShadow()
+    let drop = FloatingPanel()
 
     init(screen: NSScreen, monitor: Monitor) {
         self.screen = screen
         self.monitor = monitor
-        for panel in [compact, expanded] {
+        for panel in [compact, expanded, drop] {
             panel.styleMask = [.borderless, .nonactivatingPanel]
             panel.backgroundColor = .clear
             panel.isOpaque = false
@@ -276,6 +283,102 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private var mouseIsOnSign: Bool {
         let point = NSEvent.mouseLocation
         return header.uncoverZone?.contains(point.x - compact.frame.minX) == true && point.y >= compact.frame.minY - 1
+    }
+
+    // The answer of a speed check that ended while the panel was shut: a drop slides out from under the bar, stays
+    // five seconds with a ring running down, and slides back.
+    private static let dropSlide: TimeInterval = 0.45
+    private static let dropStay: TimeInterval = 5
+    private var dropBody: NSView?
+    private var dropHost: DisplayHostingView<DropView>?
+    private var dropGlass: GlassView?
+    private var dropSize = NSSize.zero
+    private var dropText = ""
+    private var dropService: AIService?
+    private var dropUsed: Double?
+    private var dropQueue: [(text: String, service: AIService?, used: Double?)] = []
+    private var dropStart: TimeInterval = 0
+    private var dropRetract: TimeInterval?
+    private var dropFrom: CGFloat = 1
+    private var dropFrames: Timer?
+    private var dropOpen: CGFloat = 0
+
+    func showDrop(_ text: String, service: AIService? = nil, used: Double? = nil) {
+        guard NSApp.modalWindow == nil, !isExpanded else { return }
+        // One drop at a time: the next waits for the one on show to go back.
+        if dropFrames != nil { dropQueue.append((text, service, used)); return }
+        dropText = text
+        dropService = service
+        dropUsed = used
+        dropStart = ProcessInfo.processInfo.systemUptime
+        dropRetract = nil
+        dropFrom = 1
+        if dropBody == nil {
+            let container = DropContainer()
+            container.clicked = { [weak self] in self?.retractDrop() }
+            container.wantsLayer = true
+            container.layer?.masksToBounds = true
+            drop.contentView = container
+            let body = NSView()
+            container.addSubview(body)
+            dropBody = body
+        }
+        let host = DisplayHostingView(rootView: dropView(left: Self.dropStay))
+        dropHost?.removeFromSuperview()
+        dropBody?.addSubview(host)
+        dropHost = host
+        let fitting = host.fittingSize
+        dropSize = NSSize(width: ceil(fitting.width), height: DropView.height)
+        host.frame = NSRect(origin: .zero, size: dropSize)
+        dropBody?.frame.size = dropSize
+        glaze(&dropGlass, in: dropBody!, shape: DropShape(), size: dropSize, on: barColor.blurs(opacity: barOpacity), light: barColor.isLight, density: barColor.density(opacity: barOpacity))
+        dropOpen = 0
+        drop.orderFrontRegardless()
+        if dropFrames == nil { dropFrames = repeatingTimer(1.0 / 60) { $0.dropFrame() } }
+        dropFrame()
+    }
+
+    private func dropView(left: Double) -> DropView {
+        var view = DropView(text: dropText, service: dropService, used: dropUsed, secondsLeft: left, total: Self.dropStay, barColor: barColor, textColor: TextColor.current)
+        view.opacity = barOpacity
+        return view
+    }
+
+    // The panel opening shows the same figures: the drop goes back at once.
+    private func retractDrop() {
+        guard dropFrames != nil, dropRetract == nil else { return }
+        dropRetract = ProcessInfo.processInfo.systemUptime
+        dropFrom = dropOpen
+    }
+
+    private func dropFrame() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let backAt = dropRetract ?? dropStart + Self.dropSlide + Self.dropStay
+        if now < backAt {
+            let part = still ? 1 : min(1, (now - dropStart) / Self.dropSlide)
+            dropOpen = 1 - CGFloat(pow(1 - part, 3))
+            dropHost?.rootView = dropView(left: max(0, dropStart + Self.dropSlide + Self.dropStay - now))
+        } else {
+            let part = still ? 1 : min(1, (now - backAt) / Self.dropSlide)
+            if part >= 1 { return endDrop() }
+            dropOpen = dropFrom * CGFloat(pow(1 - part, 3))
+        }
+        // The body keeps its size and is carried down by the window growing under it.
+        let height = (DropView.height * dropOpen).rounded()
+        drop.setFrame(NSRect(x: (compactRest.midX - dropSize.width / 2).rounded(), y: compactRest.minY - height, width: dropSize.width, height: height), display: true)
+        dropBody?.frame.origin = CGPoint(x: 0, y: height - DropView.height)
+    }
+
+    private func endDrop(clearing: Bool = false) {
+        dropFrames?.invalidate()
+        dropFrames = nil
+        drop.orderOut(nil)
+        if clearing { dropQueue.removeAll(); return }
+        if !dropQueue.isEmpty {
+            let next = dropQueue.removeFirst()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.showDrop(next.text, service: next.service, used: next.used) }
+        }
     }
 
     // A change of arrangement is travelled, not jumped: unhurried, easing out of rest and into it.
@@ -701,7 +804,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     func setExpanded(_ value: Bool) {
         guard isExpanded != value else { return }
         isExpanded = value
-        if value { endBurst() }
+        if value { endBurst(); retractDrop(); dropQueue.removeAll() }
         if !value { releaseHold() }
         monitor.expandedCount += value ? 1 : -1
         updateCompact()
@@ -747,6 +850,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         endGlide()
         endSlide()
         endUncover()
+        endDrop(clearing: true)
         stopShake()
         releaseHold()
         hoverWork?.cancel()
@@ -761,6 +865,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         shadow.close()
         compact.close()
         expanded.close()
+        drop.close()
     }
 }
 
@@ -786,6 +891,11 @@ private extension NSScreen {
         SpeedTest.shared.onFinish = { [weak self] in
             guard let self, !self.widgets.contains(where: \.isExpanded) else { return }
             self.widgets.forEach { $0.nudge() }
+            // The result drops from the bar of the screen the pointer is on.
+            let test = SpeedTest.shared
+            let text = test.failed ? "Speed check failed" : test.last.map { "↓ \(speed($0.download))   ↑ \(speed($0.upload))" }
+            let target = self.widgets.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? self.widgets.first
+            if let text { target?.showDrop(text) }
         }
         observe(NotificationCenter.default, NSApplication.didChangeScreenParametersNotification) { $0.scheduleRebuild() }
         let workspace = NSWorkspace.shared.notificationCenter
@@ -831,6 +941,14 @@ private extension NSScreen {
         }
         KeepAwake.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
         AILimits.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
+        AILimits.shared.onNearlyUsedUp = { [weak self] service, limit in
+            guard let self else { return }
+            var text = "\(service.title) 5h \(Int(limit.used.rounded()))%"
+            if let resets = limit.resets { text += " · back \(resets.formatted(date: .omitted, time: .shortened))" }
+            let target = self.widgets.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? self.widgets.first
+            target?.nudge()
+            target?.showDrop(text, service: service, used: limit.used)
+        }
         AILimits.shared.apply()
         MenuSpace.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
         // Another app, another menu. Asked again a moment later: some apps build their menu after coming forward.
