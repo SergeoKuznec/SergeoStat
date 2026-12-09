@@ -276,18 +276,20 @@ struct ProbeView: View {
     }
 }
 
-// The thin row at the foot of the panel that opens the bubble.
+// The thin row at the foot of the panel that opens the bubble, in the style of the speed check's button.
 struct ProbeRow: View {
     let ink: Color
     var body: some View {
         Button { NetProbe.shared.onOpen?() } label: {
             HStack {
-                Text("Ping / trace").font(.system(size: 11, weight: .medium))
+                Text("Ping / trace").font(.system(size: 9)).foregroundStyle(muted)
                 Spacer()
-                Text("IP or name").font(.system(size: 9)).foregroundStyle(muted)
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(muted)
+                HStack(spacing: 5) {
+                    Text("IP or name").font(.system(size: 11, weight: .medium))
+                    Image(systemName: "chevron.right.2").font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundStyle(chartBlue)
             }
-            .foregroundStyle(ink)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
