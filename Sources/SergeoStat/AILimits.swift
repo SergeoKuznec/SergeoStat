@@ -439,11 +439,19 @@ enum KimiUsage {
     @Published private(set) var usage: [AIService: Usage] = [:]
     @Published private(set) var problem: [AIService: UsageProblem] = [:]
     var onChange: (() -> Void)?
-    // Called once when a service's 5 hour window passes this share used.
-    var onNearlyUsedUp: ((AIService, Limit) -> Void)?
-    static let warnAt = 95.0
-    // Services already told about, until their window is clearly below the line again.
-    private var warned: Set<AIService> = []
+    // Called when the 5 hour window or the longer one of a service passes 90, 95, 99 or 100 percent used: which
+    // service, whether it is the 5 hour window (0) or the longer one (1), the limit, and the line it passed.
+    var onAlarm: ((AIService, Int, Limit, Double) -> Void)?
+    static let lines: [Double] = [90, 95, 99, 100]
+    private static let alarmsKey = "aiAlarmsOff"
+    static var alarmsOff: Bool {
+        get { UserDefaults.standard.bool(forKey: alarmsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: alarmsKey) }
+    }
+    // The highest line a limit is at; 0 below the first.
+    static func line(_ used: Double) -> Double { used >= 99.5 ? 100 : (lines.last { used >= $0 } ?? 0) }
+    // The line each window was last told about, until it is clearly below it again.
+    private var told: [String: Double] = [:]
     private var timer: Timer?
     private var lastClaude: Date?
     private var lastKimi: Date?
@@ -461,7 +469,7 @@ enum KimiUsage {
             lastKimi = nil
             turn += 1
             problem = [:]
-            warned = []
+            told = [:]
             if !usage.isEmpty { usage = [:]; onChange?() }
             return
         }
@@ -507,12 +515,19 @@ enum KimiUsage {
         next[.codex] = codex
         next = next.mapValues { Usage(session: $0.session?.now(), long: $0.long?.now(), monthly: $0.monthly) }
         for (service, now) in next {
-            guard let session = now.session else { continue }
-            if session.used < Self.warnAt - 5 { warned.remove(service) }
-            else if session.used >= Self.warnAt, !warned.contains(service) {
-                warned.insert(service)
+            for (index, limit) in [now.session, now.long].enumerated() {
+                guard let limit else { continue }
+                let key = "\(service.rawValue)-\(index)"
+                let line = Self.line(limit.used)
+                let before = index == 0 ? usage[service]?.session : usage[service]?.long
                 // What was already so at the first reading is not news.
-                if usage[service]?.session != nil { onNearlyUsedUp?(service, session) }
+                guard before != nil, let last = told[key] else { told[key] = line; continue }
+                if line > last {
+                    told[key] = line
+                    if !Self.alarmsOff { onAlarm?(service, index, limit, line) }
+                } else if line < last && limit.used < last - 3 {
+                    told[key] = line
+                }
             }
         }
         guard next != usage else { return }

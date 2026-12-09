@@ -1033,10 +1033,16 @@ private extension NSScreen {
             guard let self else { return }
             (self.widgets.first { $0.isExpanded } ?? self.widgets.first)?.showProbe()
         }
-        AILimits.shared.onNearlyUsedUp = { [weak self] service, limit in
+        AILimits.shared.onAlarm = { [weak self] service, window, limit, line in
             guard let self else { return }
-            var text = "\(service.title) 5h \(Int(limit.used.rounded()))%"
-            if let resets = limit.resets { text += " · back \(resets.formatted(date: .omitted, time: .shortened))" }
+            let monthly = AILimits.shared.usage[service]?.monthly == true
+            let name = window == 0 ? "5h" : monthly ? "month" : "week"
+            var text = line >= 100 ? "\(service.title) \(name) limit used up" : "\(service.title) \(name) \(Int(limit.used.rounded()))%"
+            if let resets = limit.resets {
+                let when = Calendar.current.isDateInToday(resets) ? resets.formatted(date: .omitted, time: .shortened)
+                    : monthly ? resets.formatted(.dateTime.day().month(.abbreviated)) : resets.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+                text += " · back \(when)"
+            }
             let target = self.widgets.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? self.widgets.first
             target?.nudge()
             target?.showDrop(text, service: service, used: limit.used)
@@ -1462,6 +1468,12 @@ private extension NSScreen {
             entry.representedObject = extra.rawValue
             limitsMenu.addItem(entry)
         }
+        limitsMenu.addItem(.separator())
+        let alarms = NSMenuItem(title: "Turn off alarms", action: #selector(toggleAIAlarms), keyEquivalent: "")
+        alarms.target = self
+        alarms.state = AILimits.alarmsOff ? .on : .off
+        alarms.toolTip = "No bubble when a limit passes 90, 95, 99 and 100 percent"
+        limitsMenu.addItem(alarms)
         limits.submenu = limitsMenu
         submenu.addItem(limits)
         parent.submenu = submenu
@@ -1532,6 +1544,7 @@ private extension NSScreen {
             Task { @MainActor in self?.unhide() }
         }
     }
+    @objc func toggleAIAlarms() { AILimits.alarmsOff.toggle() }
     @objc func toggleDemo() { demo.toggle() }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func updateNow() { if let available { later(0) { $0.offer(available, asked: true) } } else { checkForUpdates(asked: true) } }
