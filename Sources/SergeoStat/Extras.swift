@@ -217,8 +217,10 @@ struct LoadLog {
 // One countdown, shown in the bar. When it ends the bar says so until the panel is opened, or for five minutes.
 @MainActor final class Countdown {
     static let shared = Countdown()
-    static let choices = [5, 15, 25, 45, 60]
+    static let choices = [5, 10, 15, 20, 30, 40, 45, 60]
     private(set) var ends: Date?
+    // How long the running timer was set for.
+    private(set) var total: TimeInterval = 0
     private(set) var finished: Date?
     private var clock: Timer?
     // Every second while counting; on a start, stop or end; and once when the time is up.
@@ -238,6 +240,7 @@ struct LoadLog {
 
     func start(seconds: TimeInterval) {
         ends = Date().addingTimeInterval(seconds)
+        total = seconds
         finished = nil
         run()
         onChange?()

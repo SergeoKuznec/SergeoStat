@@ -161,6 +161,8 @@ import AppKit
     @Published var bubble: CGFloat = 0
     // The height of the bubble itself: it grows with the answer.
     @Published var height: CGFloat = ProbeView.bubbleHeight(rows: 0, limit: 1000)
+    // The width of the bubble, for the timer's: full, or the small one beside the open panel.
+    @Published var width: CGFloat = 300
     var all: (CGFloat, CGFloat, CGFloat) {
         get { (small, large, bubble) }
         set { small = newValue.0; large = newValue.1; bubble = newValue.2 }
