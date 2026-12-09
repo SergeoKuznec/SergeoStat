@@ -310,8 +310,10 @@ struct CompactView: View {
     var rightEar: CGFloat { readingsEar + signRoom }
 
     private static let signWidth: CGFloat = 21
+    // The flared wings curve in just beyond the sign: room to spare, or it sits at the foot of the curve.
+    private var signSpace: CGFloat { Self.signWidth + (style == .flared ? 8 : 0) }
     // Moves with the readings, so that the bar's end does not jump as the sign comes and goes.
-    private var signRoom: CGFloat { split != nil ? placement.sign : hasSign ? Self.signWidth : 0 }
+    private var signRoom: CGFloat { split != nil ? placement.sign : hasSign ? signSpace : 0 }
     @ViewBuilder private var sign: some View {
         if let secondsBack {
             ZStack {
@@ -350,7 +352,7 @@ struct CompactView: View {
     var placement: Placement { glide ?? settled }
     // At rest: each side held against its outer end, spare room next to the notch.
     var settled: Placement {
-        var place = Placement(leftEar: ear(of: leftBlocks), rightEar: ear(of: rightBlocks), x: [:], sign: hasSign ? Self.signWidth : 0)
+        var place = Placement(leftEar: ear(of: leftBlocks), rightEar: ear(of: rightBlocks), x: [:], sign: hasSign ? signSpace : 0)
         var x = earPadding - place.leftEar
         for block in leftBlocks { place.x[block] = x; x += width(of: block) + gap }
         x = notchWidth + place.rightEar - earPadding - (rightBlocks.contains(.folder) ? folderMargin : 0)
@@ -506,7 +508,7 @@ struct CompactView: View {
         }
         .padding(.trailing, signRoom)
         .overlay(alignment: .trailing) {
-            if signRoom > 0 { sign.frame(width: signRoom).opacity(signRoom / Self.signWidth) }
+            if signRoom > 0 { sign.frame(width: Self.signWidth).frame(width: signRoom, alignment: .leading).opacity(min(1, signRoom / signSpace)) }
         }
         .monospacedDigit()
         .lineLimit(1)
