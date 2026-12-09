@@ -512,10 +512,18 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     private var timerFrom: (CGFloat, CGFloat, CGFloat) = (1, 1, 1)
     var timerIsOpen: Bool { timerPanel.isVisible && timerRetract == nil }
 
-    // Where the running timer rests when there is no window to sit on: under the right end of the bar.
-    func chipHome(for size: NSSize) -> NSRect {
-        NSRect(x: min(compactRest.maxX - size.width - 10, screen.frame.maxX - size.width - 6).rounded(),
-               y: (compactRest.minY - size.height - 8).rounded(), width: size.width, height: size.height)
+    // Where the running timer's bubble hangs: beside the right end of the bar, its circles leading from it.
+    func chipBeside() -> NSRect {
+        let size = TimerChip.size
+        return NSRect(x: min(compactRest.maxX - 46, screen.frame.maxX - size.width - 6).rounded(),
+                      y: (compactRest.minY - size.height + DropView.lift).rounded(), width: size.width, height: size.height)
+    }
+
+    // ...and where it rests when that place is taken: the bottom right corner, the bubble 6 points from both edges.
+    func chipCorner() -> NSRect {
+        let size = TimerChip.size, area = screen.visibleFrame
+        return NSRect(x: (area.maxX - 6 - TimerChipView.capsuleX - TimerChipView.capsuleWidth).rounded(),
+                      y: (area.minY + 6 - (size.height - TimerChipView.capsuleY - TimerChipView.capsuleHeight)).rounded(), width: size.width, height: size.height)
     }
 
     private func placeTimer() {
@@ -1087,7 +1095,11 @@ private extension NSScreen {
     let monitor = Monitor()
     var widgets: [ScreenWidget] = []
     lazy var demo = Demo(self)
-    lazy var chip = TimerChip(home: { [weak self] size in (self?.widgets.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? self?.widgets.first)?.chipHome(for: size) })
+    lazy var chip = TimerChip(
+        beside: { [weak self] in self?.chipWidget()?.chipBeside() },
+        corner: { [weak self] in self?.chipWidget()?.chipCorner() },
+        occupied: { [weak self] in (self?.widgets ?? []).filter(\.isExpanded).map { $0.expanded.frame } })
+    func chipWidget() -> ScreenWidget? { widgets.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? widgets.first }
     private var alertSub: AnyCancellable?
     private var lastAlert = 0
     // A warning has begun and the bubble that names the heaviest process waits for a fresh list of processes.
@@ -1697,7 +1709,7 @@ private extension NSScreen {
             Task { @MainActor in self?.unhide() }
         }
     }
-    // In "bubble" mode a running timer is a small chip on a window you do not work in.
+    // In "bubble" mode a running timer is a bubble beside the bar.
     private func syncTimerChip() {
         if TimerDisplay.current == .bubble, Countdown.shared.text != nil {
             chip.show(from: widgets.first(where: \.timerIsOpen)?.timerPanel.frame)

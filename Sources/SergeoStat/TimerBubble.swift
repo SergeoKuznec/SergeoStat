@@ -147,40 +147,61 @@ struct TimerBubbleView: View {
     }
 }
 
-// The running timer in "bubble" mode: a small chip that sits in the corner of a window that is not the one you
-// work in, and flies to another when you change windows. With no other window it rests under the right end of the bar.
+// The running timer in "bubble" mode: a bubble with two small circles leading to it from the bar, like a notification,
+// with a light shadow under it. When there is no free place beside the bar the circles go and it rests in a corner.
+@MainActor final class ChipState: ObservableObject { @Published var tail = true }
+
 struct TimerChipView: View {
+    // The window is always this size; the bubble keeps its place in it, so a flight is a plain move.
+    static let capsuleX: CGFloat = 34
+    static let capsuleWidth: CGFloat = 112
+    static let capsuleHeight: CGFloat = 30
+    static var capsuleY: CGFloat { DropView.bubbleTop + DropView.lift }
+    static let size = NSSize(width: capsuleX + capsuleWidth + 12, height: capsuleY + capsuleHeight + 14)
+
+    @ObservedObject var state: ChipState
     let barColor: BarColor
     let textColor: TextColor
     var opacity: Double
     let stop: () -> Void
     private var ink: Color { barColor.ink(textColor) }
+    private var fill: Color { barColor.color(opacity: max(opacity, 0.92)) }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-            let timer = Countdown.shared
-            let finished = timer.finished != nil
-            let left = timer.ends.map { max(0, $0.timeIntervalSinceNow) } ?? 0
-            HStack(spacing: 7) {
-                ZStack {
-                    Circle().stroke(ink.opacity(0.25), lineWidth: 2)
-                    Circle().trim(from: 0, to: finished ? 1 : CGFloat(left / max(1, timer.total)))
-                        .stroke(ink, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
+        ZStack(alignment: .topLeading) {
+            Circle().fill(fill).frame(width: 7, height: 7).offset(x: 14 - 3.5, y: 8 - 3.5 + DropView.lift)
+                .shadow(color: .black.opacity(0.25), radius: 2.5, y: 1.5).opacity(state.tail ? 1 : 0)
+            Circle().fill(fill).frame(width: 13, height: 13).offset(x: 27 - 6.5, y: 16 - 6.5 + DropView.lift)
+                .shadow(color: .black.opacity(0.25), radius: 3, y: 2).opacity(state.tail ? 1 : 0)
+            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                let timer = Countdown.shared
+                let finished = timer.finished != nil
+                let left = timer.ends.map { max(0, $0.timeIntervalSinceNow) } ?? 0
+                HStack(spacing: 7) {
+                    ZStack {
+                        Circle().stroke(ink.opacity(0.25), lineWidth: 2)
+                        Circle().trim(from: 0, to: finished ? 1 : CGFloat(left / max(1, timer.total)))
+                            .stroke(ink, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
+                    }
+                    .frame(width: 16, height: 16)
+                    Text(timer.text ?? "").font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(ink).monospacedDigit().lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button(action: stop) {
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(ink.opacity(0.7))
+                            .frame(width: 16, height: 22).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(finished ? "OK" : "Stop the timer")
                 }
-                .frame(width: 16, height: 16)
-                Text(timer.text ?? "").font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(ink).monospacedDigit().lineLimit(1)
-                Button(action: stop) {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(ink.opacity(0.7))
-                        .frame(width: 16, height: 20).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(finished ? "OK" : "Stop the timer")
+                .padding(.leading, 11).padding(.trailing, 7)
+                .frame(width: Self.capsuleWidth, height: Self.capsuleHeight)
+                .background(Capsule().fill(fill).shadow(color: .black.opacity(0.28), radius: 6, y: 3))
             }
-            .padding(.leading, 11).padding(.trailing, 7).frame(height: 30)
-            .background(Capsule().fill(barColor.color(opacity: max(opacity, 0.92))))
-            .fixedSize()
-            .environment(\.colorScheme, barColor.isLight ? .light : .dark)
+            .offset(x: Self.capsuleX, y: Self.capsuleY)
         }
+        .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
+        .animation(.easeOut(duration: 0.3), value: state.tail)
+        .environment(\.colorScheme, barColor.isLight ? .light : .dark)
     }
 }
 

@@ -1,26 +1,33 @@
 import SwiftUI
 import AppKit
 
-// The running timer in "bubble" mode. A small chip sits in the top right corner of a window that is not the one you
-// work in (the one at the front is yours), and flies along an arc to another when you change windows. With no other
-// window it rests under the right end of the bar. Windows are found by their frames alone, which needs no permission.
+// The running timer in "bubble" mode. It hangs beside the right end of the bar, as a bubble with two small circles,
+// like a notification. When another window covers that place (a browser over the whole screen, say) it jumps to the
+// bottom right corner of the screen, and when the place is free again it flies back. Windows are found by their
+// frames alone, which needs no permission.
 @MainActor final class TimerChip {
     private let panel = FloatingPanel()
-    private var host: FirstMouseHostingView<TimerChipView>?
-    private let home: (NSSize) -> NSRect?
+    private let state = ChipState()
+    private let beside: @MainActor () -> NSRect?
+    private let corner: @MainActor () -> NSRect?
+    private let occupied: @MainActor () -> [NSRect]
     private var poll: Timer?
     private var frames: Timer?
-    private var windowID: Int?
     private var flight: (from: NSRect, to: NSRect, start: TimeInterval)?
+    private var freeCount = 0
     private static let flightTime: TimeInterval = 0.75
+    static let size = TimerChipView.size
 
-    init(home: @escaping (NSSize) -> NSRect?) {
-        self.home = home
+    // `beside` and `corner` give the window's frame at the bar and in the corner; `occupied` the frames of the app's own open panels.
+    init(beside: @escaping @MainActor () -> NSRect?, corner: @escaping @MainActor () -> NSRect?, occupied: @escaping @MainActor () -> [NSRect]) {
+        self.beside = beside
+        self.corner = corner
+        self.occupied = occupied
         panel.styleMask = [.borderless, .nonactivatingPanel]
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
-        panel.level = .floating
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 2)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
@@ -29,24 +36,25 @@ import AppKit
 
     var isShown: Bool { panel.isVisible }
     var frame: NSRect { panel.frame }
-    // The id of the window it sits on; nil when it rests at the bar.
-    var sitsOn: Int? { windowID }
+    var isBeside: Bool { state.tail }
 
     // `from`: where it came from, such as the bubble that asked for the minutes.
     func show(from: NSRect?) {
         guard !panel.isVisible else { return }
-        let view = TimerChipView(barColor: .current, textColor: .current, opacity: BarColor.current.opacity, stop: { Countdown.shared.stop() })
-        let host = FirstMouseHostingView(rootView: view)
-        panel.contentView = host
-        self.host = host
-        let size = host.fittingSize
-        let (id, target) = locate(size)
-        windowID = id
-        let start = from.map { NSRect(x: $0.midX - size.width / 2, y: $0.midY - size.height / 2, width: size.width, height: size.height) } ?? target
-        panel.setFrame(start, display: true)
-        panel.alphaValue = from == nil ? 1 : 0
+        let view = TimerChipView(state: state, barColor: .current, textColor: .current, opacity: BarColor.current.opacity, stop: { Countdown.shared.stop() })
+        panel.contentView = FirstMouseHostingView(rootView: view)
+        state.tail = !blocked(at: beside())
+        guard let target = place() else { return }
+        panel.setFrame(target, display: true)
+        if let from, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.setFrame(NSRect(x: from.midX - target.width / 2, y: from.midY - target.height / 2, width: target.width, height: target.height), display: true)
+            panel.alphaValue = 0
+        } else {
+            panel.alphaValue = 1
+        }
         panel.orderFrontRegardless()
-        fly(to: target)
+        if panel.frame != target { fly(to: target) }
+        freeCount = 0
         poll = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.follow() } }
         poll?.tolerance = 0.1
     }
@@ -57,13 +65,12 @@ import AppKit
         frames?.invalidate()
         frames = nil
         flight = nil
-        windowID = nil
         panel.orderOut(nil)
     }
 
     struct Seen { let id: Int; let frame: NSRect }
 
-    // The windows of other apps and of folders on this desktop, front to back. Tiny ones and parts of the system are left out.
+    // The windows of other apps on this desktop, front to back. Tiny ones and parts of the system are left out.
     nonisolated static func windows() -> [Seen] {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
         let tallest = NSScreen.screens.first?.frame.height ?? 0
@@ -81,34 +88,36 @@ import AppKit
         return seen
     }
 
-    // The window to sit on: the first one behind the one at the front, if it is not hidden inside it.
-    nonisolated static func pick(from seen: [Seen]) -> Seen? {
-        guard let active = seen.first else { return nil }
-        return seen.dropFirst().first { !active.frame.contains($0.frame) }
+    // Is the bubble's place, with a little room round it, covered by a window or by one of our own panels?
+    nonisolated static func covered(_ place: NSRect, by others: [NSRect]) -> Bool {
+        let bubble = NSRect(x: place.minX + TimerChipView.capsuleX, y: place.maxY - TimerChipView.capsuleY - TimerChipView.capsuleHeight,
+                            width: TimerChipView.capsuleWidth, height: TimerChipView.capsuleHeight).insetBy(dx: -6, dy: -6)
+        return others.contains { $0.intersects(bubble) }
     }
 
-    private func locate(_ size: NSSize) -> (Int?, NSRect) {
-        if let other = Self.pick(from: Self.windows()) {
-            let f = other.frame
-            let x = max(f.minX + 8, f.maxX - size.width - 14)
-            // Under the title bar, in the corner.
-            return (other.id, NSRect(x: x.rounded(), y: (f.maxY - 36 - size.height).rounded(), width: size.width, height: size.height))
-        }
-        return (nil, home(size) ?? panel.frame)
+    private func blocked(at place: NSRect?) -> Bool {
+        guard let place else { return false }
+        return Self.covered(place, by: Self.windows().map(\.frame) + occupied())
     }
+
+    private func place() -> NSRect? { state.tail ? beside() : corner() }
 
     private func follow() {
-        guard let host, panel.isVisible else { return }
-        let size = host.fittingSize
-        let (id, target) = locate(size)
-        if id != windowID {
-            windowID = id
-            fly(to: target)
+        guard panel.isVisible else { return }
+        let blockedNow = blocked(at: beside())
+        if blockedNow {
+            freeCount = 0
+            if state.tail { state.tail = false; if let c = corner() { fly(to: c) } }
+        } else if !state.tail {
+            // Back to the bar only when the place has been free for a while, so it does not flicker.
+            freeCount += 1
+            if freeCount >= 2, let b = beside() { state.tail = true; fly(to: b) }
         } else if flight != nil {
-            flight?.to = target
-        } else if panel.frame != target {
-            panel.setFrame(target, display: true)
+            if let b = beside() { flight?.to = b }
+        } else if let b = beside(), panel.frame != b {
+            panel.setFrame(b, display: true)
         }
+        if !state.tail, flight == nil, let c = corner(), panel.frame != c { panel.setFrame(c, display: true) }
     }
 
     private func fly(to target: NSRect) {
@@ -137,8 +146,7 @@ import AppKit
         let c = CGPoint(x: (a.x + b.x) / 2, y: max(a.y, b.y) + lift)
         let u = 1 - e
         let origin = CGPoint(x: u * u * a.x + 2 * u * e * c.x + e * e * b.x, y: u * u * a.y + 2 * u * e * c.y + e * e * b.y)
-        let size = NSSize(width: flight.from.width + (flight.to.width - flight.from.width) * e, height: flight.to.height)
-        panel.setFrame(NSRect(origin: CGPoint(x: origin.x.rounded(), y: origin.y.rounded()), size: size), display: true)
+        panel.setFrame(NSRect(origin: CGPoint(x: origin.x.rounded(), y: origin.y.rounded()), size: flight.to.size), display: true)
         panel.alphaValue = min(1, CGFloat(ProcessInfo.processInfo.systemUptime - flight.start) / 0.25)
         if p >= 1 {
             self.flight = nil
