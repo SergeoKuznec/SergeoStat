@@ -393,6 +393,15 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private var probeFrom: (CGFloat, CGFloat, CGFloat) = (1, 1, 1)
     var probeIsOpen: Bool { probe.isVisible && probeRetract == nil }
 
+    // The panel gives way to the bubble, so that the two do not lie over each other.
+    func foldPanel() {
+        hoverWork?.cancel()
+        leaveWork?.cancel()
+        releaseHold()
+        if pinned { pinned = false }
+        if isExpanded { setExpanded(false) }
+    }
+
     func showProbe() {
         if probeIsOpen { probe.makeKeyAndOrderFront(nil); return }
         retractDrop()
@@ -1031,7 +1040,9 @@ private extension NSScreen {
         AILimits.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
         NetProbe.shared.onOpen = { [weak self] in
             guard let self else { return }
-            (self.widgets.first { $0.isExpanded } ?? self.widgets.first)?.showProbe()
+            let widget = self.widgets.first { $0.isExpanded } ?? self.widgets.first
+            // Not from inside the click that is still being handled in the panel.
+            DispatchQueue.main.async { widget?.foldPanel(); widget?.showProbe() }
         }
         AILimits.shared.onAlarm = { [weak self] service, window, limit, line in
             guard let self else { return }
