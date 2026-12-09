@@ -313,6 +313,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     private var dropGrown: (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
 
     func showDrop(_ text: String, service: AIService? = nil, used: Double? = nil) {
+        guard !tucked else { return }
         guard NSApp.modalWindow == nil, !isExpanded else { return }
         // One at a time: the next waits for the one on show to go back.
         if dropFrames != nil { dropQueue.append((text, service, used)); return }
@@ -404,6 +405,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     }
 
     func showProbe() {
+        guard !tucked else { return }
         if probeIsOpen { probe.makeKeyAndOrderFront(nil); return }
         closeTimer()
         retractDrop()
@@ -537,6 +539,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     }
 
     func showTimer() {
+        guard !tucked else { return }
         if timerIsOpen { timerPanel.makeKeyAndOrderFront(nil); return }
         retractDrop()
         closeProbe()
@@ -715,8 +718,61 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         header.cornerZone = view.folderZone(width: size.width)
         header.uncoverZone = view.uncoverZone(width: size.width)
         glaze(&compactGlass, in: header, shape: view.outline, size: size, on: view.barColor.blurs(opacity: barOpacity), light: view.barColor.isLight, density: view.barColor.density(opacity: barOpacity))
-        place(compact, NSRect(x: compactRest.minX - swell.width + shakeOffset, y: compactRest.maxY - size.height,
+        place(compact, NSRect(x: compactRest.minX - swell.width + shakeOffset, y: compactRest.maxY - size.height + tuck * (size.height + 4),
                               width: size.width, height: size.height))
+    }
+
+    // The bar slides up off the screen while a remote desktop is in front, and comes back down afterwards.
+    // 0 is the bar in its place, 1 is all of it above the screen.
+    private var tuck: CGFloat = 0
+    private(set) var tucked = false
+    private var tuckFrames: Timer?
+    private var tuckFrom: CGFloat = 0
+    private var tuckStart: TimeInterval = 0
+    private static let tuckTime: TimeInterval = 0.3
+    // Where the bar stands when it is in its place, in screen coordinates.
+    var barRect: NSRect { compactRest }
+
+    func setTucked(_ value: Bool) {
+        guard value != tucked, !subscriptions.isEmpty else { return }
+        tucked = value
+        if value {
+            // Nothing the bar owns stays behind on the screen.
+            pinned = false
+            foldPanel()
+            endDrop(clearing: true)
+            closeProbe(at: true)
+            if probe.isVisible { endProbe() }
+            closeTimer(at: true)
+            endBurst()
+        } else {
+            compact.orderFrontRegardless()
+        }
+        let target: CGFloat = value ? 1 : 0
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            tuck = target
+            placeCompact()
+            if value { compact.orderOut(nil) }
+            return
+        }
+        tuckFrom = tuck
+        tuckStart = ProcessInfo.processInfo.systemUptime
+        tuckFrames?.invalidate()
+        tuckFrames = repeatingTimer(1.0 / 60) { widget in widget.stepTuck() }
+        stepTuck()
+    }
+
+    private func stepTuck() {
+        let p = min(1, (ProcessInfo.processInfo.systemUptime - tuckStart) / Self.tuckTime)
+        let e = CGFloat(1 - pow(1 - p, 3))
+        let target: CGFloat = tucked ? 1 : 0
+        tuck = tuckFrom + (target - tuckFrom) * e
+        placeCompact()
+        if p >= 1 {
+            tuckFrames?.invalidate()
+            tuckFrames = nil
+            if tucked { compact.orderOut(nil) }
+        }
     }
 
     // Adds, reshapes or removes the blur under the SwiftUI content.
@@ -786,7 +842,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
 
     // Never move the bar under or away from the cursor, away from an open panel, or on a sleeping display.
     private func startBurst() {
-        guard shakeFrames == nil, !isExpanded, !mouseIsNearBurst, CGDisplayIsAsleep(screen.displayID) == 0,
+        guard shakeFrames == nil, !isExpanded, !tucked, !mouseIsNearBurst, CGDisplayIsAsleep(screen.displayID) == 0,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let start = ProcessInfo.processInfo.systemUptime
         shakeFrames = repeatingTimer(1.0 / 60) { widget in
@@ -923,7 +979,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     }
 
     func enter(again: Bool = false) {
-        guard NSApp.modalWindow == nil else { return }
+        guard NSApp.modalWindow == nil, !tucked else { return }
         endBurst()
         // Reaching for the bar means "Time!" has been seen.
         Countdown.shared.acknowledge()
@@ -1064,6 +1120,8 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     }
 
     func close() {
+        tuckFrames?.invalidate()
+        tuckFrames = nil
         endGlide()
         endSlide()
         endUncover()
@@ -1134,6 +1192,7 @@ private extension NSScreen {
         let workspace = NSWorkspace.shared.notificationCenter
         observe(workspace, NSWorkspace.screensDidSleepNotification) { $0.monitor.setPaused(.screensAsleep, true) }
         observe(workspace, NSWorkspace.screensDidWakeNotification) { $0.monitor.setPaused(.screensAsleep, false) }
+        startTuckWatch()
         // Shortly after launch, then a few times a day.
         later(2) { $0.askForMenus() }
         later(15) { $0.checkForUpdates(asked: false) }
@@ -1569,6 +1628,12 @@ private extension NSScreen {
         let automatic=NSMenuItem(title:"Check for updates automatically",action:#selector(toggleUpdateCheck),keyEquivalent:"");automatic.target=self;automatic.state=Updater.checksAutomatically ? .on:.off;menu.addItem(automatic)
         let silent=NSMenuItem(title:"Install updates automatically",action:#selector(toggleSilentUpdate),keyEquivalent:"");silent.target=self;silent.state=Updater.installsAutomatically && Updater.checksAutomatically ? .on:.off;silent.toolTip="A new version installs itself and restarts the app, when it is not in use";menu.addItem(silent)
         let tour=NSMenuItem(title:demo.running ? "Stop demo":"Demo",action:#selector(toggleDemo),keyEquivalent:"");tour.target=self;menu.addItem(tour)
+        let tuck=NSMenuItem(title:"Slide up over remote desktops",action:#selector(toggleTuck),keyEquivalent:"");tuck.target=self;tuck.state=TuckAway.isOn ? .on:.off
+        tuck.toolTip="The bar goes up out of sight while Remote Desktop, a virtual machine or a screen sharing window is in front, and comes back when you leave it";menu.addItem(tuck)
+        if TuckAway.isOn, let app=lastApp, let id=app.bundleIdentifier, let name=app.localizedName {
+            let known=TuckAway.known.contains(id)
+            let also=NSMenuItem(title:"Also over \(name)",action:known ? nil:#selector(toggleTuckApp(_:)),keyEquivalent:"");also.target=self;also.representedObject=id;also.state=known||TuckAway.added.contains(id) ? .on:.off;menu.addItem(also)
+        }
         let hide=NSMenuItem(title:"Hide for 1 hour",action:#selector(hideHour),keyEquivalent:"");hide.target=self;menu.addItem(hide);menu.addItem(.separator());let quit=NSMenuItem(title:"Quit",action:#selector(quit),keyEquivalent:"q");quit.target=self;menu.addItem(quit);return menu
     }
     private func extrasMenu() -> NSMenuItem {
@@ -1697,6 +1762,34 @@ private extension NSScreen {
     }
     @objc func toggleLogin() { do { if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register();if SMAppService.mainApp.status == .requiresApproval { showError("Allow it in System Settings → General → Login Items.") } } } catch { showError(error.localizedDescription) } }
     func showError(_ text:String) { let alert=NSAlert();alert.messageText="Launch at login";alert.informativeText=text;NSApp.activate();alert.runModal() }
+    // The bar goes up out of sight while a remote desktop (or a virtual machine) has the screen, and comes back when
+    // it has not. Windows are found by their frames alone, which needs no permission.
+    private var tuckTimer: Timer?
+    private var lastApp: NSRunningApplication?
+    private func startTuckWatch() {
+        noteFrontApp()
+        let workspace = NSWorkspace.shared.notificationCenter
+        observe(workspace, NSWorkspace.didActivateApplicationNotification) { $0.noteFrontApp(); $0.updateTuck() }
+        observe(workspace, NSWorkspace.activeSpaceDidChangeNotification) { $0.updateTuck() }
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.updateTuck() } }
+        timer.tolerance = 0.2
+        RunLoop.main.add(timer, forMode: .common)
+        tuckTimer = timer
+    }
+    private func noteFrontApp() {
+        if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid(), app.bundleIdentifier != nil { lastApp = app }
+    }
+    private func updateTuck() {
+        var covered: [NSRect] = []
+        if TuckAway.isOn, let app = NSWorkspace.shared.frontmostApplication, TuckAway.matches(app.bundleIdentifier) {
+            covered = TimerChip.windows().filter { $0.pid == app.processIdentifier }.map(\.frame)
+        }
+        for widget in widgets { widget.setTucked(covered.contains { $0.intersects(widget.barRect) }) }
+    }
+    @objc func toggleTuck() { TuckAway.isOn.toggle(); updateTuck() }
+    @objc func toggleTuckApp(_ item: NSMenuItem) {
+        if let id = item.representedObject as? String { TuckAway.toggle(id); updateTuck() }
+    }
     private func unhide() {
         guard restoreTimer != nil else { return }
         restoreTimer?.invalidate()
@@ -1757,6 +1850,7 @@ private extension NSScreen {
         observers.forEach { $0.0.removeObserver($0.1) }
         restoreTimer?.invalidate()
         updateTimer?.invalidate()
+        tuckTimer?.invalidate()
         SpeedTest.shared.cancel()
         NetProbe.shared.stop()
         if demo.running { Demo.recoverAfterCrash() }

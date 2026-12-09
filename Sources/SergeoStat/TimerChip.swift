@@ -14,6 +14,9 @@ import AppKit
     private var frames: Timer?
     private var flight: (from: NSRect, to: NSRect, start: TimeInterval)?
     private var freeCount = 0
+    // Set when you drag the bubble in the corner somewhere else: it stays there until a place beside the bar is free.
+    private var moved = false
+    private var lastSet = NSRect.zero
     private static let flightTime: TimeInterval = 0.75
     static let size = TimerChipView.size
 
@@ -31,6 +34,8 @@ import AppKit
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
+        // Only in the corner: beside the bar it keeps to its place.
+        panel.isMovableByWindowBackground = false
     }
 
     var isShown: Bool { panel.isVisible }
@@ -43,8 +48,11 @@ import AppKit
         let view = TimerChipView(state: state, barColor: .current, textColor: .current, opacity: BarColor.current.opacity, stop: { Countdown.shared.stop() })
         panel.contentView = FirstMouseHostingView(rootView: view)
         state.side = chooseSide()
+        moved = false
         guard let target = spot(state.side) else { return }
         panel.setFrame(target, display: true)
+        lastSet = target
+        panel.isMovableByWindowBackground = state.side == .corner
         if let from, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             panel.setFrame(NSRect(x: from.midX - target.width / 2, y: from.midY - target.height / 2, width: target.width, height: target.height), display: true)
             panel.alphaValue = 0
@@ -112,7 +120,10 @@ import AppKit
 
     private func follow() {
         guard panel.isVisible else { return }
+        // A frame that is not the one set last is the work of the mouse.
+        if state.side == .corner, flight == nil, !moved, hypot(panel.frame.minX - lastSet.minX, panel.frame.minY - lastSet.minY) > 3 { moved = true }
         let want = chooseSide()
+        if state.side == .corner, want == .corner, moved { return }
         if want.rawValue > state.side.rawValue {
             freeCount = 0
             move(to: want)
@@ -123,23 +134,27 @@ import AppKit
         } else {
             freeCount = 0
             if let target = spot(state.side) {
-                if flight != nil { flight?.to = target } else if panel.frame != target { panel.setFrame(target, display: true) }
+                if flight != nil { flight?.to = target; lastSet = target } else if panel.frame != target { panel.setFrame(target, display: true); lastSet = target }
             }
         }
     }
 
     private func move(to side: ChipSide) {
         state.side = side
+        moved = false
+        panel.isMovableByWindowBackground = side == .corner
         if let target = spot(side) { fly(to: target) }
     }
 
     private func fly(to target: NSRect) {
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             panel.setFrame(target, display: true)
+            lastSet = target
             panel.alphaValue = 1
             flight = nil
             return
         }
+        lastSet = target
         flight = (panel.frame, target, ProcessInfo.processInfo.systemUptime)
         if frames == nil {
             let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.step() } }
