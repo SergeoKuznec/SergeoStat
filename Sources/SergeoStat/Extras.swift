@@ -20,6 +20,10 @@ enum Extra: String {
         default: nil
         }
     }
+    func setOn() {
+        UserDefaults.standard.set(true, forKey: rawValue)
+        if let partner { UserDefaults.standard.set(false, forKey: partner.rawValue) }
+    }
     func toggle() {
         let on = !isOn
         UserDefaults.standard.set(on, forKey: rawValue)

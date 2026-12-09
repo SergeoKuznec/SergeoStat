@@ -455,6 +455,15 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         probe.orderOut(nil)
     }
 
+    // For the tour of the bar's abilities: the panel opened or closed, and everything of the tour put away.
+    func showForDemo(_ open: Bool) {
+        if open != pinned { togglePin() }
+    }
+    func resetForDemo() {
+        if pinned { togglePin() }
+        endDrop(clearing: true)
+    }
+
     // A change of arrangement is travelled, not jumped: unhurried, easing out of rest and into it.
     private static let glideDuration: TimeInterval = 0.9
     private var glideFrom: CompactView.Placement?
@@ -953,6 +962,7 @@ private extension NSScreen {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     let monitor = Monitor()
     var widgets: [ScreenWidget] = []
+    lazy var demo = Demo(self)
     var observers: [(NotificationCenter, NSObjectProtocol)] = []
     var restoreTimer: Timer?
     private var rebuildWork: DispatchWorkItem?
@@ -960,6 +970,7 @@ private extension NSScreen {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Before anything reads a setting.
+        Demo.recoverAfterCrash()
         FirstRun.apply()
         monitor.start()
         rebuild()
@@ -1142,7 +1153,7 @@ private extension NSScreen {
     private var isQuiet: Bool {
         // An open menu runs the run loop in its tracking mode.
         RunLoop.main.currentMode != .eventTracking && !confirming && NSApp.modalWindow == nil && restoreTimer == nil && !widgets.contains(where: \.isExpanded)
-            && Countdown.shared.text == nil && !KeepAwake.shared.isOn && !SpeedTest.shared.running && !NetProbe.shared.running
+            && Countdown.shared.text == nil && !KeepAwake.shared.isOn && !SpeedTest.shared.running && !NetProbe.shared.running && !demo.running
     }
 
     private var quietWait: Timer?
@@ -1399,6 +1410,7 @@ private extension NSScreen {
         let update=NSMenuItem(title:installing ? "Updating…" : available.map { "Update to \($0.version)…" } ?? "Check for updates",action:installing ? nil:#selector(updateNow),keyEquivalent:"");update.target=self;menu.addItem(update)
         let automatic=NSMenuItem(title:"Check for updates automatically",action:#selector(toggleUpdateCheck),keyEquivalent:"");automatic.target=self;automatic.state=Updater.checksAutomatically ? .on:.off;menu.addItem(automatic)
         let silent=NSMenuItem(title:"Install updates automatically",action:#selector(toggleSilentUpdate),keyEquivalent:"");silent.target=self;silent.state=Updater.installsAutomatically && Updater.checksAutomatically ? .on:.off;silent.toolTip="A new version installs itself and restarts the app, when it is not in use";menu.addItem(silent)
+        let tour=NSMenuItem(title:demo.running ? "Stop demo":"Demo",action:#selector(toggleDemo),keyEquivalent:"");tour.target=self;menu.addItem(tour)
         let hide=NSMenuItem(title:"Hide for 1 hour",action:#selector(hideHour),keyEquivalent:"");hide.target=self;menu.addItem(hide);menu.addItem(.separator());let quit=NSMenuItem(title:"Quit",action:#selector(quit),keyEquivalent:"q");quit.target=self;menu.addItem(quit);return menu
     }
     private func extrasMenu() -> NSMenuItem {
@@ -1520,6 +1532,7 @@ private extension NSScreen {
             Task { @MainActor in self?.unhide() }
         }
     }
+    @objc func toggleDemo() { demo.toggle() }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func updateNow() { if let available { later(0) { $0.offer(available, asked: true) } } else { checkForUpdates(asked: true) } }
     @objc func toggleSilentUpdate() {
@@ -1536,6 +1549,7 @@ private extension NSScreen {
         updateTimer?.invalidate()
         SpeedTest.shared.cancel()
         NetProbe.shared.stop()
+        if demo.running { Demo.recoverAfterCrash() }
         ClaudeUsage.running.cancel()
         KimiUsage.running.cancel()
         KeepAwake.shared.set(.off)
