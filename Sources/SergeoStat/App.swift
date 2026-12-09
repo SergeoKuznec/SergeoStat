@@ -512,18 +512,22 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     private var timerFrom: (CGFloat, CGFloat, CGFloat) = (1, 1, 1)
     var timerIsOpen: Bool { timerPanel.isVisible && timerRetract == nil }
 
-    // Where the running timer's bubble hangs: beside the right end of the bar, its circles leading from it.
-    func chipBeside() -> NSRect {
+    // Where the running timer's bubble hangs: beside the right end of the bar, its circles leading from it; beside
+    // the left end when the first place is taken; or in the bottom right corner, the bubble 6 points from both edges.
+    func chipSpot(_ side: ChipSide) -> NSRect {
         let size = TimerChip.size
-        return NSRect(x: min(compactRest.maxX - 46, screen.frame.maxX - size.width - 6).rounded(),
-                      y: (compactRest.minY - size.height + DropView.lift).rounded(), width: size.width, height: size.height)
-    }
-
-    // ...and where it rests when that place is taken: the bottom right corner, the bubble 6 points from both edges.
-    func chipCorner() -> NSRect {
-        let size = TimerChip.size, area = screen.visibleFrame
-        return NSRect(x: (area.maxX - 6 - TimerChipView.capsuleX - TimerChipView.capsuleWidth).rounded(),
-                      y: (area.minY + 6 - (size.height - TimerChipView.capsuleY - TimerChipView.capsuleHeight)).rounded(), width: size.width, height: size.height)
+        switch side {
+        case .right:
+            return NSRect(x: min(compactRest.maxX - 46, screen.frame.maxX - size.width - 6).rounded(),
+                          y: (compactRest.minY - size.height + DropView.lift).rounded(), width: size.width, height: size.height)
+        case .left:
+            return NSRect(x: max(compactRest.minX + 46 - size.width, screen.frame.minX + 6).rounded(),
+                          y: (compactRest.minY - size.height + DropView.lift).rounded(), width: size.width, height: size.height)
+        case .corner:
+            let area = screen.visibleFrame
+            return NSRect(x: (area.maxX - 6 - TimerChipView.capsuleX - TimerChipView.capsuleWidth).rounded(),
+                          y: (area.minY + 6 - (size.height - TimerChipView.capsuleY - TimerChipView.capsuleHeight)).rounded(), width: size.width, height: size.height)
+        }
     }
 
     private func placeTimer() {
@@ -1096,8 +1100,7 @@ private extension NSScreen {
     var widgets: [ScreenWidget] = []
     lazy var demo = Demo(self)
     lazy var chip = TimerChip(
-        beside: { [weak self] in self?.chipWidget()?.chipBeside() },
-        corner: { [weak self] in self?.chipWidget()?.chipCorner() },
+        spot: { [weak self] side in self?.chipWidget()?.chipSpot(side) },
         occupied: { [weak self] in (self?.widgets ?? []).filter(\.isExpanded).map { $0.expanded.frame } })
     func chipWidget() -> ScreenWidget? { widgets.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? widgets.first }
     private var alertSub: AnyCancellable?

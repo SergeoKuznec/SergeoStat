@@ -8,8 +8,7 @@ import AppKit
 @MainActor final class TimerChip {
     private let panel = FloatingPanel()
     private let state = ChipState()
-    private let beside: @MainActor () -> NSRect?
-    private let corner: @MainActor () -> NSRect?
+    private let spot: @MainActor (ChipSide) -> NSRect?
     private let occupied: @MainActor () -> [NSRect]
     private var poll: Timer?
     private var frames: Timer?
@@ -18,10 +17,10 @@ import AppKit
     private static let flightTime: TimeInterval = 0.75
     static let size = TimerChipView.size
 
-    // `beside` and `corner` give the window's frame at the bar and in the corner; `occupied` the frames of the app's own open panels.
-    init(beside: @escaping @MainActor () -> NSRect?, corner: @escaping @MainActor () -> NSRect?, occupied: @escaping @MainActor () -> [NSRect]) {
-        self.beside = beside
-        self.corner = corner
+    // `spot` gives the window's frame beside the right end of the bar, beside its left end, and in the corner;
+    // `occupied` the frames of the app's own open panels.
+    init(spot: @escaping @MainActor (ChipSide) -> NSRect?, occupied: @escaping @MainActor () -> [NSRect]) {
+        self.spot = spot
         self.occupied = occupied
         panel.styleMask = [.borderless, .nonactivatingPanel]
         panel.backgroundColor = .clear
@@ -36,15 +35,15 @@ import AppKit
 
     var isShown: Bool { panel.isVisible }
     var frame: NSRect { panel.frame }
-    var isBeside: Bool { state.tail }
+    var side: ChipSide { state.side }
 
     // `from`: where it came from, such as the bubble that asked for the minutes.
     func show(from: NSRect?) {
         guard !panel.isVisible else { return }
         let view = TimerChipView(state: state, barColor: .current, textColor: .current, opacity: BarColor.current.opacity, stop: { Countdown.shared.stop() })
         panel.contentView = FirstMouseHostingView(rootView: view)
-        state.tail = !blocked(at: beside())
-        guard let target = place() else { return }
+        state.side = chooseSide()
+        guard let target = spot(state.side) else { return }
         panel.setFrame(target, display: true)
         if let from, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             panel.setFrame(NSRect(x: from.midX - target.width / 2, y: from.midY - target.height / 2, width: target.width, height: target.height), display: true)
@@ -68,7 +67,7 @@ import AppKit
         panel.orderOut(nil)
     }
 
-    struct Seen { let id: Int; let frame: NSRect }
+    struct Seen { let id: Int; let pid: Int32; let frame: NSRect }
 
     // The windows of other apps on this desktop, front to back. Tiny ones and parts of the system are left out.
     nonisolated static func windows() -> [Seen] {
@@ -77,47 +76,61 @@ import AppKit
         var seen: [Seen] = []
         for window in list {
             guard (window[kCGWindowLayer as String] as? Int) == 0,
-                  (window[kCGWindowOwnerPID as String] as? Int32).map({ $0 != getpid() }) == true,
+                  let pid = window[kCGWindowOwnerPID as String] as? Int32, pid != getpid(),
                   ((window[kCGWindowAlpha as String] as? Double) ?? 1) > 0.05,
                   let id = window[kCGWindowNumber as String] as? Int,
                   let bounds = window[kCGWindowBounds as String] as? [String: CGFloat],
                   let x = bounds["X"], let y = bounds["Y"], let w = bounds["Width"], let h = bounds["Height"],
                   w >= 200, h >= 120 else { continue }
-            seen.append(Seen(id: id, frame: NSRect(x: x, y: tallest - y - h, width: w, height: h)))
+            seen.append(Seen(id: id, pid: pid, frame: NSRect(x: x, y: tallest - y - h, width: w, height: h)))
         }
         return seen
     }
 
-    // Is the bubble's place, with a little room round it, covered by a window or by one of our own panels?
-    nonisolated static func covered(_ place: NSRect, by others: [NSRect]) -> Bool {
-        let bubble = NSRect(x: place.minX + TimerChipView.capsuleX, y: place.maxY - TimerChipView.capsuleY - TimerChipView.capsuleHeight,
+    // The window you work in: the front one of the app that is in front.
+    nonisolated static func active(in seen: [Seen], frontPID: Int32?) -> Seen? {
+        seen.first { $0.pid == frontPID } ?? seen.first
+    }
+
+    // Is the bubble's place, with a little room round it, covered by one of these frames?
+    nonisolated static func covered(_ place: NSRect, side: ChipSide, by others: [NSRect]) -> Bool {
+        let x = TimerChipView.capsuleLeft(side)
+        let bubble = NSRect(x: place.minX + x, y: place.maxY - TimerChipView.capsuleY - TimerChipView.capsuleHeight,
                             width: TimerChipView.capsuleWidth, height: TimerChipView.capsuleHeight).insetBy(dx: -6, dy: -6)
         return others.contains { $0.intersects(bubble) }
     }
 
-    private func blocked(at place: NSRect?) -> Bool {
-        guard let place else { return false }
-        return Self.covered(place, by: Self.windows().map(\.frame) + occupied())
+    // Beside the right end of the bar; if the window you work in is there, beside its left end; if it is there too, the corner.
+    private func chooseSide() -> ChipSide {
+        var taken = occupied()
+        if let active = Self.active(in: Self.windows(), frontPID: NSWorkspace.shared.frontmostApplication?.processIdentifier) { taken.append(active.frame) }
+        for side in [ChipSide.right, .left] {
+            if let place = spot(side), !Self.covered(place, side: side, by: taken) { return side }
+        }
+        return .corner
     }
-
-    private func place() -> NSRect? { state.tail ? beside() : corner() }
 
     private func follow() {
         guard panel.isVisible else { return }
-        let blockedNow = blocked(at: beside())
-        if blockedNow {
+        let want = chooseSide()
+        if want.rawValue > state.side.rawValue {
             freeCount = 0
-            if state.tail { state.tail = false; if let c = corner() { fly(to: c) } }
-        } else if !state.tail {
-            // Back to the bar only when the place has been free for a while, so it does not flicker.
+            move(to: want)
+        } else if want.rawValue < state.side.rawValue {
+            // A better place only when it has been free for a while, so the bubble does not flicker.
             freeCount += 1
-            if freeCount >= 2, let b = beside() { state.tail = true; fly(to: b) }
-        } else if flight != nil {
-            if let b = beside() { flight?.to = b }
-        } else if let b = beside(), panel.frame != b {
-            panel.setFrame(b, display: true)
+            if freeCount >= 2 { freeCount = 0; move(to: want) }
+        } else {
+            freeCount = 0
+            if let target = spot(state.side) {
+                if flight != nil { flight?.to = target } else if panel.frame != target { panel.setFrame(target, display: true) }
+            }
         }
-        if !state.tail, flight == nil, let c = corner(), panel.frame != c { panel.setFrame(c, display: true) }
+    }
+
+    private func move(to side: ChipSide) {
+        state.side = side
+        if let target = spot(side) { fly(to: target) }
     }
 
     private func fly(to target: NSRect) {
