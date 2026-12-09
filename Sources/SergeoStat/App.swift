@@ -413,10 +413,12 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         } else {
             (probe.contentView as? FirstMouseHostingView<ProbeView>)?.rootView = ProbeView(growth: growth, barColor: barColor, textColor: TextColor.current, opacity: barOpacity, close: { [weak self] in self?.closeProbe() })
         }
-        let size = NSSize(width: ProbeView.width, height: ProbeView.height)
+        growth.height = ProbeView.bubbleHeight(rows: NetProbe.shared.rows.count, limit: probeLimit)
+        let size = NSSize(width: ProbeView.width, height: ProbeView.windowHeight(bubble: growth.height))
         let x = min(compactRest.maxX - 46, screen.frame.maxX - size.width - 6)
         probe.setFrame(NSRect(x: x.rounded(), y: compactRest.minY - size.height + DropView.lift, width: size.width, height: size.height), display: false)
         probe.makeKeyAndOrderFront(nil)
+        probeSub = NetProbe.shared.$rows.sink { [weak self] rows in self?.fitProbe(rows.count) }
         // A panel that does not activate the app may still not get the keys; then the app steps forward.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let self, self.probeIsOpen, !self.probe.isKeyWindow else { return }
@@ -425,6 +427,32 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         }
         if probeFrames == nil { probeFrames = repeatingTimer(1.0 / 60) { $0.probeFrame() } }
         probeFrame()
+    }
+
+    // The bubble grows down with the answer, but never past half the height of the screen.
+    private var probeLimit: CGFloat { (screen.frame.height * 0.5).rounded() }
+    private var probeSub: AnyCancellable?
+
+    private func fitProbe(_ rows: Int) {
+        guard probe.isVisible, probeRetract == nil else { return }
+        let target = ProbeView.bubbleHeight(rows: rows, limit: probeLimit)
+        let old = growth.height
+        guard target != old else { return }
+        func resize(_ bubble: CGFloat) {
+            let height = ProbeView.windowHeight(bubble: bubble)
+            var frame = probe.frame
+            frame.origin.y = frame.maxY - height
+            frame.size.height = height
+            probe.setFrame(frame, display: true)
+        }
+        // Growing: the window first, the bubble follows. Shrinking: the bubble first, the window after.
+        if target > old { resize(target); growth.height = target }
+        else {
+            growth.height = target
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                if let self, self.probe.isVisible, self.growth.height == target { resize(target) }
+            }
+        }
     }
 
     func closeProbe(at once: Bool = false) {
@@ -458,6 +486,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     }
 
     private func endProbe() {
+        probeSub = nil
         probeFrames?.invalidate()
         probeFrames = nil
         probeRetract = nil

@@ -159,6 +159,8 @@ import AppKit
     @Published var small: CGFloat = 0
     @Published var large: CGFloat = 0
     @Published var bubble: CGFloat = 0
+    // The height of the bubble itself: it grows with the answer.
+    @Published var height: CGFloat = ProbeView.bubbleHeight(rows: 0, limit: 1000)
     var all: (CGFloat, CGFloat, CGFloat) {
         get { (small, large, bubble) }
         set { small = newValue.0; large = newValue.1; bubble = newValue.2 }
@@ -168,9 +170,10 @@ import AppKit
 // The bubble with the tools: an address field, Ping and Trace, a cross, and the answer as it arrives.
 struct ProbeView: View {
     static let bubbleWidth: CGFloat = 420
-    static let bubbleHeight: CGFloat = 270
     static let width = DropView.bubbleLeft + bubbleWidth
-    static let height = DropView.lift + DropView.bubbleTop + bubbleHeight + 4
+    // The field, the heading and the foot take 122 points; each line of the answer 18. Never above `limit`.
+    static func bubbleHeight(rows: Int, limit: CGFloat) -> CGFloat { min(limit, max(176, 122 + CGFloat(rows) * 18)) }
+    static func windowHeight(bubble: CGFloat) -> CGFloat { DropView.lift + DropView.bubbleTop + bubble + 4 }
     @ObservedObject private var probe = NetProbe.shared
     @ObservedObject var growth: BubbleGrowth
     let barColor: BarColor
@@ -193,7 +196,7 @@ struct ProbeView: View {
             bubble.scaleEffect(max(0.001, growth.bubble), anchor: .topLeading).opacity(min(1, Double(growth.bubble) * 3))
                 .offset(x: at.x, y: at.y + DropView.lift)
         }
-        .frame(width: Self.width, height: Self.height, alignment: .topLeading)
+        .frame(width: Self.width, height: Self.windowHeight(bubble: growth.height), alignment: .topLeading)
         .environment(\.colorScheme, barColor.isLight ? .light : .dark)
     }
 
@@ -266,7 +269,8 @@ struct ProbeView: View {
             .frame(height: 14)
         }
         .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 14)
-        .frame(width: Self.bubbleWidth, height: Self.bubbleHeight)
+        .frame(width: Self.bubbleWidth, height: growth.height)
+        .animation(.easeOut(duration: 0.25), value: growth.height)
         .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(fill))
         .onAppear { focused = true }
     }
