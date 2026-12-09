@@ -732,6 +732,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     private static let tuckTime: TimeInterval = 0.3
     // Where the bar stands when it is in its place, in screen coordinates.
     var barRect: NSRect { compactRest }
+    var isBuiltIn: Bool { CGDisplayIsBuiltin(screen.displayID) != 0 }
 
     func setTucked(_ value: Bool) {
         guard value != tucked, !subscriptions.isEmpty else { return }
@@ -1629,8 +1630,8 @@ private extension NSScreen {
         let automatic=NSMenuItem(title:"Check for updates automatically",action:#selector(toggleUpdateCheck),keyEquivalent:"");automatic.target=self;automatic.state=Updater.checksAutomatically ? .on:.off;menu.addItem(automatic)
         let silent=NSMenuItem(title:"Install updates automatically",action:#selector(toggleSilentUpdate),keyEquivalent:"");silent.target=self;silent.state=Updater.installsAutomatically && Updater.checksAutomatically ? .on:.off;silent.toolTip="A new version installs itself and restarts the app, when it is not in use";menu.addItem(silent)
         let tour=NSMenuItem(title:demo.running ? "Stop demo":"Demo",action:#selector(toggleDemo),keyEquivalent:"");tour.target=self;menu.addItem(tour)
-        let tuck=NSMenuItem(title:"Slide up over remote desktops",action:#selector(toggleTuck),keyEquivalent:"");tuck.target=self;tuck.state=TuckAway.isOn ? .on:.off
-        tuck.toolTip="The bar goes up out of sight while Remote Desktop, a virtual machine or a screen sharing window is in front, and comes back when you leave it";menu.addItem(tuck)
+        let tuck=NSMenuItem(title:"Slide up over full-screen windows",action:#selector(toggleTuck),keyEquivalent:"");tuck.target=self;tuck.state=TuckAway.isOn ? .on:.off
+        tuck.toolTip="On other monitors the bar goes up out of sight while a window covers the whole screen, and on every screen while Remote Desktop, a virtual machine or a screen sharing window is in front. It comes back when you leave";menu.addItem(tuck)
         if TuckAway.isOn, let app=lastApp, let id=app.bundleIdentifier, let name=app.localizedName {
             let known=TuckAway.known.contains(id)
             let also=NSMenuItem(title:"Also over \(name)",action:known ? nil:#selector(toggleTuckApp(_:)),keyEquivalent:"");also.target=self;also.representedObject=id;also.state=known||TuckAway.added.contains(id) ? .on:.off;menu.addItem(also)
@@ -1781,11 +1782,19 @@ private extension NSScreen {
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid(), app.bundleIdentifier != nil { lastApp = app }
     }
     private func updateTuck() {
+        // The windows of the app in front. A remote desktop or virtual machine hides the bar on every screen; any
+        // other window only on a screen that is not the built-in one, and only when it reaches up to the bar, as a
+        // full-screen window does. The built-in screen has its notch and keeps its bar.
         var covered: [NSRect] = []
-        if TuckAway.isOn, let app = NSWorkspace.shared.frontmostApplication, TuckAway.matches(app.bundleIdentifier) {
+        var listed = false
+        if TuckAway.isOn, let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() {
             covered = TimerChip.windows().filter { $0.pid == app.processIdentifier }.map(\.frame)
+            listed = TuckAway.matches(app.bundleIdentifier)
         }
-        for widget in widgets { widget.setTucked(covered.contains { $0.intersects(widget.barRect) }) }
+        for widget in widgets {
+            let reaches = covered.contains { $0.intersects(widget.barRect) }
+            widget.setTucked(reaches && (listed || !widget.isBuiltIn))
+        }
     }
     @objc func toggleTuck() { TuckAway.isOn.toggle(); updateTuck() }
     @objc func toggleTuckApp(_ item: NSMenuItem) {
