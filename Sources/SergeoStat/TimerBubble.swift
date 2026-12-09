@@ -33,22 +33,18 @@ enum TimerDisplay: String, CaseIterable {
     }
 }
 
-// The timer bubble hangs from the left end of the bar, the mirror of the ping and trace bubble: two small circles
-// roll out to the left and down, then the bubble. It asks for the time, or, in "bubble" mode, shows it running.
+// The bubble that asks for the minutes hangs from the right end of the bar, like the ping and trace bubble: two small
+// circles roll out to the right and down, then the bubble. The running timer is a small chip (see `TimerChip`).
 struct TimerBubbleView: View {
-    static let fullWidth: CGFloat = 300
-    static let miniWidth: CGFloat = 150
-    static let chooseHeight: CGFloat = 176
-    static let runHeight: CGFloat = 62
-    static let width = DropView.bubbleLeft + fullWidth
+    static let bubbleWidth: CGFloat = 300
+    static let bubbleHeight: CGFloat = 176
+    static let width = DropView.bubbleLeft + bubbleWidth
     @ObservedObject var growth: BubbleGrowth
     @ObservedObject private var model = TimerModel.shared
     let barColor: BarColor
     let textColor: TextColor
     var opacity: Double
-    // The cross, the stop, and a start that was accepted.
     let close: () -> Void
-    let started: () -> Void
     @FocusState private var focused: Bool
 
     private var ink: Color { barColor.ink(textColor) }
@@ -57,17 +53,14 @@ struct TimerBubbleView: View {
     private var fill: Color { barColor.color(opacity: max(opacity, 0.92)) }
 
     var body: some View {
-        let width = growth.width + DropView.bubbleLeft
         ZStack(alignment: .topLeading) {
-            circle(7, from: CGPoint(x: width - 4, y: -4), via: CGPoint(x: width - 16, y: -5), to: CGPoint(x: width - 14, y: 8), growth.small)
-            circle(13, from: CGPoint(x: width - 8, y: -2), via: CGPoint(x: width - 30, y: -4), to: CGPoint(x: width - 27, y: 16), growth.large)
-            // The bubble's top right corner travels; the bubble grows from it.
-            let at = DropView.arc(CGPoint(x: width - 24, y: 8), CGPoint(x: width - 38, y: 8), CGPoint(x: growth.width, y: DropView.bubbleTop), min(1, growth.bubble))
-            bubble.scaleEffect(max(0.001, growth.bubble), anchor: .topTrailing).opacity(min(1, Double(growth.bubble) * 3))
-                .offset(x: at.x - growth.width, y: at.y + DropView.lift)
+            circle(7, from: CGPoint(x: 4, y: -4), via: CGPoint(x: 16, y: -5), to: CGPoint(x: 14, y: 8), growth.small)
+            circle(13, from: CGPoint(x: 8, y: -2), via: CGPoint(x: 30, y: -4), to: CGPoint(x: 27, y: 16), growth.large)
+            let at = DropView.arc(CGPoint(x: 24, y: 8), CGPoint(x: 38, y: 8), CGPoint(x: DropView.bubbleLeft, y: DropView.bubbleTop), min(1, growth.bubble))
+            bubble.scaleEffect(max(0.001, growth.bubble), anchor: .topLeading).opacity(min(1, Double(growth.bubble) * 3))
+                .offset(x: at.x, y: at.y + DropView.lift)
         }
-        .frame(width: width, height: ProbeView.windowHeight(bubble: growth.height), alignment: .topLeading)
-        .animation(.easeOut(duration: 0.3), value: growth.width)
+        .frame(width: Self.width, height: ProbeView.windowHeight(bubble: Self.bubbleHeight), alignment: .topLeading)
         .environment(\.colorScheme, barColor.isLight ? .light : .dark)
     }
 
@@ -94,55 +87,6 @@ struct TimerBubbleView: View {
         .help("Close")
     }
 
-    private var bubble: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-            Group {
-                if Countdown.shared.text == nil { AnyView(choosing) }
-                else if growth.width < Self.fullWidth { AnyView(mini) }
-                else { AnyView(running) }
-            }
-        }
-        .frame(width: growth.width, height: growth.height)
-        .animation(.easeOut(duration: 0.25), value: growth.height)
-        .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(fill))
-    }
-
-    // The timer running, in bubble mode.
-    private var running: some View {
-        let timer = Countdown.shared
-        let finished = timer.finished != nil
-        let left = timer.ends.map { max(0, $0.timeIntervalSinceNow) } ?? 0
-        return HStack(spacing: 12) {
-            ZStack {
-                Circle().stroke(ink.opacity(0.25), lineWidth: 2.5)
-                Circle().trim(from: 0, to: finished ? 1 : CGFloat(left / max(1, timer.total)))
-                    .stroke(ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
-            }
-            .frame(width: 26, height: 26)
-            Text(timer.text ?? "").font(.system(size: 22, weight: .semibold, design: .monospaced)).foregroundStyle(ink).monospacedDigit()
-            Spacer()
-            pill(finished ? "OK" : "Stop") { Countdown.shared.stop(); close() }
-        }
-        .padding(.horizontal, 20)
-    }
-
-    // Beside the open panel: only the ring and the time.
-    private var mini: some View {
-        let timer = Countdown.shared
-        let finished = timer.finished != nil
-        let left = timer.ends.map { max(0, $0.timeIntervalSinceNow) } ?? 0
-        return HStack(spacing: 8) {
-            ZStack {
-                Circle().stroke(ink.opacity(0.25), lineWidth: 2)
-                Circle().trim(from: 0, to: finished ? 1 : CGFloat(left / max(1, timer.total)))
-                    .stroke(ink, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
-            }
-            .frame(width: 20, height: 20)
-            Text(timer.text ?? "").font(.system(size: 16, weight: .semibold, design: .monospaced)).foregroundStyle(ink).monospacedDigit().lineLimit(1)
-        }
-        .padding(.horizontal, 14)
-    }
-
     private func preset(_ minutes: Int) -> some View {
         let on = model.custom.isEmpty && model.minutes == minutes
         return Button {
@@ -159,8 +103,7 @@ struct TimerBubbleView: View {
         .buttonStyle(.plain)
     }
 
-    // The choice of time.
-    private var choosing: some View {
+    private var bubble: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Timer · minutes").font(.system(size: 11, design: .monospaced)).foregroundStyle(ink.opacity(0.6))
@@ -192,13 +135,52 @@ struct TimerBubbleView: View {
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 16)
+        .frame(width: Self.bubbleWidth, height: Self.bubbleHeight)
+        .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(fill))
         .onAppear { if !model.custom.isEmpty { focused = true } }
     }
 
     private func start() {
         guard let minutes = model.chosen else { model.invalid = true; return }
         Countdown.shared.start(seconds: TimeInterval(minutes * 60))
-        started()
+        close()
+    }
+}
+
+// The running timer in "bubble" mode: a small chip that sits in the corner of a window that is not the one you
+// work in, and flies to another when you change windows. With no other window it rests under the right end of the bar.
+struct TimerChipView: View {
+    let barColor: BarColor
+    let textColor: TextColor
+    var opacity: Double
+    let stop: () -> Void
+    private var ink: Color { barColor.ink(textColor) }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+            let timer = Countdown.shared
+            let finished = timer.finished != nil
+            let left = timer.ends.map { max(0, $0.timeIntervalSinceNow) } ?? 0
+            HStack(spacing: 7) {
+                ZStack {
+                    Circle().stroke(ink.opacity(0.25), lineWidth: 2)
+                    Circle().trim(from: 0, to: finished ? 1 : CGFloat(left / max(1, timer.total)))
+                        .stroke(ink, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
+                }
+                .frame(width: 16, height: 16)
+                Text(timer.text ?? "").font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(ink).monospacedDigit().lineLimit(1)
+                Button(action: stop) {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(ink.opacity(0.7))
+                        .frame(width: 16, height: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(finished ? "OK" : "Stop the timer")
+            }
+            .padding(.leading, 11).padding(.trailing, 7).frame(height: 30)
+            .background(Capsule().fill(barColor.color(opacity: max(opacity, 0.92))))
+            .fixedSize()
+            .environment(\.colorScheme, barColor.isLight ? .light : .dark)
+        }
     }
 }
 

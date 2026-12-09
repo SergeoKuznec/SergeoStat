@@ -40,7 +40,7 @@ final class TrackingView: NSView {
 // Let AppKit route compact clicks to its tracking container.
 private final class DisplayHostingView<Content:View>: NSHostingView<Content> { override func hitTest(_ point:NSPoint)->NSView? { nil } }
 // The panel never becomes key, so the very first click must already reach the controls.
-private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { override func acceptsFirstMouse(for event:NSEvent?)->Bool { true } }
+final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { override func acceptsFirstMouse(for event:NSEvent?)->Bool { true } }
 
 @MainActor final class ScreenWidget {
     let screen: NSScreen
@@ -405,6 +405,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
 
     func showProbe() {
         if probeIsOpen { probe.makeKeyAndOrderFront(nil); return }
+        closeTimer()
         retractDrop()
         probeRetract = nil
         probeStart = ProcessInfo.processInfo.systemUptime
@@ -503,66 +504,35 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         endDrop(clearing: true)
     }
 
-    // The timer bubble hangs from the left end of the bar. When the panel opens it slides aside, out of the panel's
-    // way, and comes back when the panel goes.
+    // The bubble that asks for the minutes: it hangs from the right end of the bar, like the ping and trace bubble.
     private let timerGrowth = BubbleGrowth()
     private var timerFrames: Timer?
     private var timerStart: TimeInterval = 0
     private var timerRetract: TimeInterval?
     private var timerFrom: (CGFloat, CGFloat, CGFloat) = (1, 1, 1)
-    // Window height, which follows the bubble's own with a delay when it shrinks.
-    private var timerWindowBubble: CGFloat = 0
-    private var timerAside: CGFloat = 0
-    private var timerAsideGoal: CGFloat = 0
-    private var timerAsideFrom: CGFloat = 0
-    private var timerAsideAt: TimeInterval = 0
-    // Where the bubble's right edge stands when it is aside, and how wide its window is.
-    private var timerAsideRight: CGFloat = 0
-    private var timerWindowWidth: CGFloat = TimerBubbleView.width
-    private var timerWasRunning = false
-    private static let timerSlide: TimeInterval = 0.5
     var timerIsOpen: Bool { timerPanel.isVisible && timerRetract == nil }
 
-    private var timerHeight: CGFloat { Countdown.shared.text != nil ? TimerBubbleView.runHeight : TimerBubbleView.chooseHeight }
-    // The bubble's right edge at home: near the left end of the bar.
-    private var timerHomeRight: CGFloat { compactRest.minX + 46 }
-
-    private func placeTimer() {
-        let home = timerHomeRight
-        let right = home + (timerAsideRight - home) * timerAside
-        let height = ProbeView.windowHeight(bubble: timerWindowBubble)
-        let x = max(screen.frame.minX + 6, right - timerWindowWidth)
-        timerPanel.setFrame(NSRect(x: x.rounded(), y: compactRest.minY - height + DropView.lift, width: timerWindowWidth, height: height), display: true)
+    // Where the running timer rests when there is no window to sit on: under the right end of the bar.
+    func chipHome(for size: NSSize) -> NSRect {
+        NSRect(x: min(compactRest.maxX - size.width - 10, screen.frame.maxX - size.width - 6).rounded(),
+               y: (compactRest.minY - size.height - 8).rounded(), width: size.width, height: size.height)
     }
 
-    // Full width at home, a small one beside the open panel; the window follows the bubble, later when it shrinks.
-    private func timerSetWidth(mini: Bool) {
-        let target = mini ? TimerBubbleView.miniWidth : TimerBubbleView.fullWidth
-        timerGrowth.width = target
-        let window = target + DropView.bubbleLeft
-        if window > timerWindowWidth { timerWindowWidth = window; placeTimer() }
-        else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                if let self, self.timerPanel.isVisible, self.timerGrowth.width == target { self.timerWindowWidth = window; self.placeTimer() }
-            }
-        }
+    private func placeTimer() {
+        let height = ProbeView.windowHeight(bubble: TimerBubbleView.bubbleHeight)
+        let x = min(compactRest.maxX - 46, screen.frame.maxX - TimerBubbleView.width - 6)
+        timerPanel.setFrame(NSRect(x: x.rounded(), y: compactRest.minY - height + DropView.lift, width: TimerBubbleView.width, height: height), display: true)
     }
 
     func showTimer() {
-        if timerIsOpen { timerPanel.makeKeyAndOrderFront(nil); fitTimer(); return }
+        if timerIsOpen { timerPanel.makeKeyAndOrderFront(nil); return }
         retractDrop()
+        closeProbe()
         timerRetract = nil
         timerStart = ProcessInfo.processInfo.systemUptime
         timerGrowth.all = (0, 0, 0)
-        timerGrowth.height = timerHeight
-        timerWindowBubble = timerHeight
-        timerAside = 0
-        timerAsideGoal = 0
-        timerGrowth.width = TimerBubbleView.fullWidth
-        timerWindowWidth = TimerBubbleView.width
-        timerWasRunning = Countdown.shared.text != nil
         let view = TimerBubbleView(growth: timerGrowth, barColor: barColor, textColor: TextColor.current, opacity: barOpacity,
-                                   close: { [weak self] in self?.closeTimer() }, started: { [weak self] in self?.timerStarted() })
+                                   close: { [weak self] in self?.closeTimer() })
         if let host = timerPanel.contentView as? FirstMouseHostingView<TimerBubbleView> { host.rootView = view }
         else { timerPanel.contentView = FirstMouseHostingView(rootView: view) }
         placeTimer()
@@ -575,69 +545,12 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         runTimerFrames()
     }
 
-    // A start that was accepted: in "bar" mode the bubble has done its work; in "bubble" mode it shows the time.
-    private func timerStarted() {
-        if TimerDisplay.current == .bar { closeTimer() } else { syncTimer() }
-    }
-
     func closeTimer(at once: Bool = false) {
         guard timerPanel.isVisible else { return }
         if once || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return endTimer() }
         guard timerRetract == nil else { return }
         timerRetract = ProcessInfo.processInfo.systemUptime
         timerFrom = timerGrowth.all
-        runTimerFrames()
-    }
-
-    // The timer started, stopped or ended: the bubble changes shape, or goes when the timer it showed is gone.
-    func syncTimer() {
-        guard timerPanel.isVisible else { return }
-        let running = Countdown.shared.text != nil
-        if !running && timerWasRunning { timerWasRunning = false; return closeTimer() }
-        timerWasRunning = running
-        fitTimer()
-    }
-
-    private func fitTimer() {
-        guard timerIsOpen else { return }
-        let target = timerHeight
-        let old = timerGrowth.height
-        guard target != old else { return }
-        // Growing: the window first, the bubble follows. Shrinking: the bubble first, the window after.
-        if target > old { timerWindowBubble = target; timerGrowth.height = target; placeTimer() }
-        else {
-            timerGrowth.height = target
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                if let self, self.timerPanel.isVisible, self.timerGrowth.height == target { self.timerWindowBubble = target; self.placeTimer() }
-            }
-        }
-    }
-
-    // The panel opening or closing: the running timer shrinks to its ring and time and steps aside to the left of
-    // the panel, or comes home. A bubble that is still asking for the minutes just goes.
-    private func timerBeside(_ open: Bool) {
-        guard timerIsOpen else { return }
-        if open {
-            guard Countdown.shared.text != nil else { return closeTimer() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-                guard let self, self.isExpanded, self.timerIsOpen else { return }
-                let home = self.timerHomeRight
-                let miniWindow = TimerBubbleView.miniWidth + DropView.bubbleLeft
-                self.timerAsideRight = min(home, max(self.screen.frame.minX + 6 + miniWindow, self.expanded.frame.minX - 10))
-                self.timerSetWidth(mini: true)
-                self.slideTimer(to: 1)
-            }
-        } else {
-            timerSetWidth(mini: false)
-            slideTimer(to: 0)
-        }
-    }
-
-    private func slideTimer(to goal: CGFloat) {
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { timerAside = goal; timerAsideGoal = goal; return placeTimer() }
-        timerAsideFrom = timerAside
-        timerAsideGoal = goal
-        timerAsideAt = ProcessInfo.processInfo.systemUptime
         runTimerFrames()
     }
 
@@ -650,33 +563,26 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         let now = ProcessInfo.processInfo.systemUptime
         func ease(_ t: Double) -> CGFloat { let c = max(0, min(1, t)); return CGFloat(1 - pow(1 - c, 3)) }
         func spring(_ t: Double) -> CGFloat { let c = max(0, min(1, t)); let k = 1.9; return CGFloat(1 + (k + 1) * pow(c - 1, 3) + k * pow(c - 1, 2)) }
-        var busy = false
         if let back = timerRetract {
             let r = (now - back) / Self.dropOut
             if r >= 1 { return endTimer() }
             timerGrowth.all = (min(timerFrom.0, 1 - ease((r - 0.55) / 0.45)), min(timerFrom.1, 1 - ease((r - 0.3) / 0.4)), min(timerFrom.2, 1 - ease(r / 0.55)))
-            busy = true
         } else {
             let t = now - timerStart
-            if t >= Self.dropIn || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { timerGrowth.all = (1, 1, 1) }
-            else { timerGrowth.all = (ease(t / 0.38), ease((t - 0.14) / 0.42), spring((t - 0.34) / 0.6)); busy = true }
+            if t >= Self.dropIn || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                timerGrowth.all = (1, 1, 1)
+                timerFrames?.invalidate()
+                timerFrames = nil
+            } else {
+                timerGrowth.all = (ease(t / 0.38), ease((t - 0.14) / 0.42), spring((t - 0.34) / 0.6))
+            }
         }
-        if timerAside != timerAsideGoal {
-            let p = min(1, (now - timerAsideAt) / Self.timerSlide)
-            let smooth = CGFloat(p < 0.5 ? 4 * p * p * p : 1 - pow(-2 * p + 2, 3) / 2)
-            timerAside = p >= 1 ? timerAsideGoal : timerAsideFrom + (timerAsideGoal - timerAsideFrom) * smooth
-            placeTimer()
-            if p < 1 { busy = true }
-        }
-        if !busy { timerFrames?.invalidate(); timerFrames = nil }
     }
 
     private func endTimer() {
         timerFrames?.invalidate()
         timerFrames = nil
         timerRetract = nil
-        timerAside = 0
-        timerAsideGoal = 0
         timerPanel.orderOut(nil)
     }
 
@@ -1104,7 +1010,6 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         guard isExpanded != value else { return }
         isExpanded = value
         if value { endBurst(); retractDrop(); dropQueue.removeAll() }
-        timerBeside(value)
         if !value { releaseHold() }
         monitor.expandedCount += value ? 1 : -1
         updateCompact()
@@ -1182,6 +1087,7 @@ private extension NSScreen {
     let monitor = Monitor()
     var widgets: [ScreenWidget] = []
     lazy var demo = Demo(self)
+    lazy var chip = TimerChip(home: { [weak self] size in (self?.widgets.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? self?.widgets.first)?.chipHome(for: size) })
     private var alertSub: AnyCancellable?
     private var lastAlert = 0
     // A warning has begun and the bubble that names the heaviest process waits for a fresh list of processes.
@@ -1245,7 +1151,7 @@ private extension NSScreen {
 
     private func startExtras() {
         Countdown.shared.onTick = { [weak self] in self?.widgets.forEach { $0.tickBar() } }
-        Countdown.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() }; self?.syncTimerBubble() }
+        Countdown.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() }; self?.syncTimerChip() }
         TimerModel.shared.onOpen = { [weak self] in
             guard let self else { return }
             let widget = self.widgets.first { $0.isExpanded } ?? self.widgets.first
@@ -1726,7 +1632,7 @@ private extension NSScreen {
         guard let display = (item.representedObject as? String).flatMap(TimerDisplay.init) else { return }
         TimerDisplay.current = display
         widgets.forEach { $0.refresh() }
-        if display == .bar { widgets.forEach { if Countdown.shared.text != nil { $0.closeTimer() } } } else { syncTimerBubble() }
+        syncTimerChip()
     }
     @objc func keepAwake(_ item: NSMenuItem) { if let mode = KeepAwake.Mode(rawValue: item.tag) { KeepAwake.shared.set(mode) } }
     @objc func toggleExtra(_ item: NSMenuItem) {
@@ -1791,12 +1697,13 @@ private extension NSScreen {
             Task { @MainActor in self?.unhide() }
         }
     }
-    // In "bubble" mode a running timer lives in a bubble: one is opened if there is none, and the open one follows.
-    private func syncTimerBubble() {
-        if TimerDisplay.current == .bubble, Countdown.shared.text != nil, !widgets.contains(where: \.timerIsOpen) {
-            (widgets.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? widgets.first)?.showTimer()
+    // In "bubble" mode a running timer is a small chip on a window you do not work in.
+    private func syncTimerChip() {
+        if TimerDisplay.current == .bubble, Countdown.shared.text != nil {
+            chip.show(from: widgets.first(where: \.timerIsOpen)?.timerPanel.frame)
+        } else {
+            chip.hide()
         }
-        widgets.forEach { $0.syncTimer() }
     }
 
     // When a warning begins or grows worse, a bubble names the process that weighs most: by memory when memory is
@@ -1838,6 +1745,7 @@ private extension NSScreen {
         SpeedTest.shared.cancel()
         NetProbe.shared.stop()
         if demo.running { Demo.recoverAfterCrash() }
+        chip.hide()
         ClaudeUsage.running.cancel()
         KimiUsage.running.cancel()
         KeepAwake.shared.set(.off)
