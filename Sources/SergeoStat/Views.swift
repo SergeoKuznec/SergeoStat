@@ -133,7 +133,7 @@ struct DropView: View {
             dot(7, from: CGPoint(x: 4, y: -4), via: CGPoint(x: 16, y: -5), to: CGPoint(x: 14, y: 8), grown.0)
             dot(13, from: CGPoint(x: 8, y: -2), via: CGPoint(x: 30, y: -4), to: CGPoint(x: 27, y: 16), grown.1)
             let at = Self.arc(CGPoint(x: 24, y: 8), CGPoint(x: 38, y: 8), CGPoint(x: Self.bubbleLeft, y: Self.bubbleTop), min(1, grown.2))
-            bubble.scaleEffect(grown.2, anchor: .topLeading).opacity(min(1, Double(grown.2) * 3))
+            bubble.scaleEffect(max(0.001, grown.2), anchor: .topLeading).opacity(min(1, Double(grown.2) * 3))
                 .offset(x: at.x, y: at.y + Self.lift)
         }
         .frame(width: Self.bubbleLeft + bubbleWidth, height: Self.height, alignment: .topLeading)
@@ -777,7 +777,7 @@ struct ExpandedView: View {
         }
     }
     private var hint:some View { Text("Process CPU: 100% = one core · GPU: share of time per interval · click a row for Activity Monitor, × to close").font(.system(size:9)).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true) }
-    private var networkDisk:some View { VStack(alignment:.leading,spacing:9) { HStack { detail("Network ↓ / ↑","\(rate(sample.received)) / \(rate(sample.sent))");Spacer();detail("Disk · free / total","\(bytes(sample.diskFree)) / \(bytes(sample.diskTotal))") };SpeedTestRow(ink:ink) } }
+    private var networkDisk:some View { VStack(alignment:.leading,spacing:9) { HStack { detail("Network ↓ / ↑","\(rate(sample.received)) / \(rate(sample.sent))");Spacer();detail("Disk · free / total","\(bytes(sample.diskFree)) / \(bytes(sample.diskTotal))") };SpeedTestRow(ink:ink);ProbeRow(ink:ink) } }
     private var loadUptime:some View { HStack { detail("Load average",sample.load.map { String(format:"%.2f",$0) }.joined(separator:" · "));Spacer();if let value=sample.temperature { detail("Chip temp · CPU + GPU","\(Int(value.rounded()))°C");Spacer() };detail("Uptime",uptime(sample.uptime)) } }
     private var power:some View { HStack { if let battery=sample.battery { detail(sample.power=="AC power" ? "Battery · AC power":"Battery","\(battery)%") } else { Text("Power: no battery").font(.system(size:10)).foregroundStyle(muted) };if let input=sample.powerIn { Spacer();detail("From charger",watts(input)+(sample.adapterWatts.map { " of \($0) W" } ?? "")) };if let use=sample.powerUse { Spacer();detail("Mac uses",watts(use)) };Spacer();Text(sample.date,style:.time).font(.system(size:10,design:.monospaced)).foregroundStyle(muted) } }
     // Which copy is running, quietly at the foot of the panel. Nothing when run outside the app bundle.

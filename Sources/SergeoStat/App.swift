@@ -3,6 +3,11 @@ import SwiftUI
 import Combine
 import ServiceManagement
 
+// The one panel that takes the keyboard: it holds the address field of the ping and trace bubble.
+final class KeyPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
 final class FloatingPanel: NSPanel {
     override var canBecomeKey:Bool { false }
     override var canBecomeMain:Bool { false }
@@ -85,11 +90,12 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
     private var outlineMask: CAShapeLayer?
     private let shadow = PanelShadow()
     let drop = FloatingPanel()
+    let probe = KeyPanel()
 
     init(screen: NSScreen, monitor: Monitor) {
         self.screen = screen
         self.monitor = monitor
-        for panel in [compact, expanded, drop] {
+        for panel in [compact, expanded, drop, probe] as [NSPanel] {
             panel.styleMask = [.borderless, .nonactivatingPanel]
             panel.backgroundColor = .clear
             panel.isOpaque = false
@@ -377,6 +383,76 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
             let next = dropQueue.removeFirst()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.showDrop(next.text, service: next.service, used: next.used) }
         }
+    }
+
+    // The ping and trace bubble: the same two circles and bubble as the drop, but it stays until it is closed.
+    private let growth = BubbleGrowth()
+    private var probeFrames: Timer?
+    private var probeStart: TimeInterval = 0
+    private var probeRetract: TimeInterval?
+    private var probeFrom: (CGFloat, CGFloat, CGFloat) = (1, 1, 1)
+    var probeIsOpen: Bool { probe.isVisible && probeRetract == nil }
+
+    func showProbe() {
+        if probeIsOpen { probe.makeKeyAndOrderFront(nil); return }
+        retractDrop()
+        probeRetract = nil
+        probeStart = ProcessInfo.processInfo.systemUptime
+        growth.all = (0, 0, 0)
+        if !(probe.contentView is FirstMouseHostingView<ProbeView>) {
+            probe.contentView = FirstMouseHostingView(rootView: ProbeView(growth: growth, barColor: barColor, textColor: TextColor.current, opacity: barOpacity, close: { [weak self] in self?.closeProbe() }))
+        } else {
+            (probe.contentView as? FirstMouseHostingView<ProbeView>)?.rootView = ProbeView(growth: growth, barColor: barColor, textColor: TextColor.current, opacity: barOpacity, close: { [weak self] in self?.closeProbe() })
+        }
+        let size = NSSize(width: ProbeView.width, height: ProbeView.height)
+        let x = min(compactRest.maxX - 46, screen.frame.maxX - size.width - 6)
+        probe.setFrame(NSRect(x: x.rounded(), y: compactRest.minY - size.height + DropView.lift, width: size.width, height: size.height), display: false)
+        probe.makeKeyAndOrderFront(nil)
+        // A panel that does not activate the app may still not get the keys; then the app steps forward.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, self.probeIsOpen, !self.probe.isKeyWindow else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            self.probe.makeKeyAndOrderFront(nil)
+        }
+        if probeFrames == nil { probeFrames = repeatingTimer(1.0 / 60) { $0.probeFrame() } }
+        probeFrame()
+    }
+
+    func closeProbe(at once: Bool = false) {
+        guard probe.isVisible else { return }
+        NetProbe.shared.stop()
+        if once || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return endProbe() }
+        guard probeRetract == nil else { return }
+        probeRetract = ProcessInfo.processInfo.systemUptime
+        probeFrom = growth.all
+        if probeFrames == nil { probeFrames = repeatingTimer(1.0 / 60) { $0.probeFrame() } }
+    }
+
+    private func probeFrame() {
+        let now = ProcessInfo.processInfo.systemUptime
+        func ease(_ t: Double) -> CGFloat { let c = max(0, min(1, t)); return CGFloat(1 - pow(1 - c, 3)) }
+        func spring(_ t: Double) -> CGFloat { let c = max(0, min(1, t)); let k = 1.9; return CGFloat(1 + (k + 1) * pow(c - 1, 3) + k * pow(c - 1, 2)) }
+        if let back = probeRetract {
+            let r = (now - back) / Self.dropOut
+            if r >= 1 { return endProbe() }
+            growth.all = (min(probeFrom.0, 1 - ease((r - 0.55) / 0.45)), min(probeFrom.1, 1 - ease((r - 0.3) / 0.4)), min(probeFrom.2, 1 - ease(r / 0.55)))
+        } else {
+            let t = now - probeStart
+            if t >= Self.dropIn || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                growth.all = (1, 1, 1)
+                probeFrames?.invalidate()
+                probeFrames = nil
+            } else {
+                growth.all = (ease(t / 0.38), ease((t - 0.14) / 0.42), spring((t - 0.34) / 0.6))
+            }
+        }
+    }
+
+    private func endProbe() {
+        probeFrames?.invalidate()
+        probeFrames = nil
+        probeRetract = nil
+        probe.orderOut(nil)
     }
 
     // A change of arrangement is travelled, not jumped: unhurried, easing out of rest and into it.
@@ -849,6 +925,8 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         endSlide()
         endUncover()
         endDrop(clearing: true)
+        closeProbe(at: true)
+        if probe.isVisible { endProbe() }
         stopShake()
         releaseHold()
         hoverWork?.cancel()
@@ -864,6 +942,7 @@ private final class FirstMouseHostingView<Content:View>: NSHostingView<Content> 
         compact.close()
         expanded.close()
         drop.close()
+        probe.close()
     }
 }
 
@@ -939,6 +1018,10 @@ private extension NSScreen {
         }
         KeepAwake.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
         AILimits.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
+        NetProbe.shared.onOpen = { [weak self] in
+            guard let self else { return }
+            (self.widgets.first { $0.isExpanded } ?? self.widgets.first)?.showProbe()
+        }
         AILimits.shared.onNearlyUsedUp = { [weak self] service, limit in
             guard let self else { return }
             var text = "\(service.title) 5h \(Int(limit.used.rounded()))%"
@@ -1059,7 +1142,7 @@ private extension NSScreen {
     private var isQuiet: Bool {
         // An open menu runs the run loop in its tracking mode.
         RunLoop.main.currentMode != .eventTracking && !confirming && NSApp.modalWindow == nil && restoreTimer == nil && !widgets.contains(where: \.isExpanded)
-            && Countdown.shared.text == nil && !KeepAwake.shared.isOn && !SpeedTest.shared.running
+            && Countdown.shared.text == nil && !KeepAwake.shared.isOn && !SpeedTest.shared.running && !NetProbe.shared.running
     }
 
     private var quietWait: Timer?
@@ -1452,6 +1535,7 @@ private extension NSScreen {
         restoreTimer?.invalidate()
         updateTimer?.invalidate()
         SpeedTest.shared.cancel()
+        NetProbe.shared.stop()
         ClaudeUsage.running.cancel()
         KimiUsage.running.cancel()
         KeepAwake.shared.set(.off)
