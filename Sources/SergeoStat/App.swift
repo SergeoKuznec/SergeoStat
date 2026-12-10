@@ -304,7 +304,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     private var dropText = ""
     private var dropService: AIService?
     private var dropUsed: Double?
-    private var dropQueue: [(text: String, service: AIService?, used: Double?)] = []
+    private var dropQueue: [(text: String, service: AIService?, used: Double?, sound: SoundKind?)] = []
     private var dropStart: TimeInterval = 0
     private var dropRetract: TimeInterval?
     // How far out the three pieces were when it was sent back.
@@ -312,11 +312,11 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     private var dropFrames: Timer?
     private var dropGrown: (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
 
-    func showDrop(_ text: String, service: AIService? = nil, used: Double? = nil) {
+    func showDrop(_ text: String, service: AIService? = nil, used: Double? = nil, sound: SoundKind? = nil) {
         guard !tucked else { return }
         guard NSApp.modalWindow == nil, !isExpanded else { return }
         // One at a time: the next waits for the one on show to go back.
-        if dropFrames != nil { dropQueue.append((text, service, used)); return }
+        if dropFrames != nil { dropQueue.append((text, service, used, sound)); return }
         dropText = text
         dropService = service
         dropUsed = used
@@ -339,6 +339,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         let x = min(compactRest.maxX - 46, screen.frame.maxX - dropSize.width - 6)
         drop.setFrame(NSRect(x: x.rounded(), y: compactRest.minY - dropSize.height + DropView.lift, width: dropSize.width, height: dropSize.height), display: false)
         drop.orderFrontRegardless()
+        if let sound { Sounds.play(sound) }
         if dropFrames == nil { dropFrames = repeatingTimer(1.0 / 60) { $0.dropFrame() } }
         dropFrame()
     }
@@ -383,7 +384,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         if clearing { dropQueue.removeAll(); return }
         if !dropQueue.isEmpty {
             let next = dropQueue.removeFirst()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.showDrop(next.text, service: next.service, used: next.used) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.showDrop(next.text, service: next.service, used: next.used, sound: next.sound) }
         }
     }
 
@@ -1187,7 +1188,7 @@ private extension NSScreen {
             let test = SpeedTest.shared
             let text = test.failed ? "Speed check failed" : test.last.map { "↓ \(speed($0.download))   ↑ \(speed($0.upload))" }
             let target = self.widgets.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? self.widgets.first
-            if let text { target?.showDrop(text) }
+            if let text { target?.showDrop(text, sound: .speed) }
         }
         observe(NotificationCenter.default, NSApplication.didChangeScreenParametersNotification) { $0.scheduleRebuild() }
         let workspace = NSWorkspace.shared.notificationCenter
@@ -1237,6 +1238,7 @@ private extension NSScreen {
             self?.unhide()
             self?.wobble(times: 3)
             self?.chip.pulse()
+            Sounds.ring(.timer)
         }
         KeepAwake.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
         AILimits.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
@@ -1258,7 +1260,7 @@ private extension NSScreen {
             }
             let target = self.widgets.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? self.widgets.first
             target?.nudge()
-            target?.showDrop(text, service: service, used: limit.used)
+            target?.showDrop(text, service: service, used: limit.used, sound: .limits)
         }
         AILimits.shared.apply()
         MenuSpace.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
@@ -1276,7 +1278,7 @@ private extension NSScreen {
             let fresh = !low.subtracting(self.lowDevices).isEmpty
             self.lowDevices = low
             // After the bars have taken this sample.
-            if fresh && !Alerts.muted { self.later(0.3) { $0.wobble(times: 1) } }
+            if fresh && !Alerts.muted { self.later(0.3) { $0.wobble(times: 1); Sounds.play(.battery) } }
         }
     }
 
@@ -1626,6 +1628,7 @@ private extension NSScreen {
         let muted=NSMenuItem(title:"No alerts",action:#selector(toggleAlerts),keyEquivalent:"");muted.target=self;muted.state=Alerts.muted ? .on:.off;menu.addItem(muted)
         // Greyed out while alerts are off: there is no warning to name a process in.
         let offender=NSMenuItem(title:"Process name on warnings (bubble)",action:Alerts.muted ? nil:#selector(toggleOffender),keyEquivalent:"");offender.target=self;offender.state=OffenderName.isShown ? .on:.off;menu.addItem(offender)
+        menu.addItem(soundMenu(.process, title: "Sound for process name"))
         let update=NSMenuItem(title:installing ? "Updating…" : available.map { "Update to \($0.version)…" } ?? "Check for updates",action:installing ? nil:#selector(updateNow),keyEquivalent:"");update.target=self;menu.addItem(update)
         let automatic=NSMenuItem(title:"Check for updates automatically",action:#selector(toggleUpdateCheck),keyEquivalent:"");automatic.target=self;automatic.state=Updater.checksAutomatically ? .on:.off;menu.addItem(automatic)
         let silent=NSMenuItem(title:"Install updates automatically",action:#selector(toggleSilentUpdate),keyEquivalent:"");silent.target=self;silent.state=Updater.installsAutomatically && Updater.checksAutomatically ? .on:.off;silent.toolTip="A new version installs itself and restarts the app, when it is not in use";menu.addItem(silent)
@@ -1661,9 +1664,16 @@ private extension NSScreen {
             timerMenu.addItem(entry)
         }
         timerMenu.addItem(.separator())
+        timerMenu.addItem(soundMenu(.timer, title: "Sound at the end"))
+        timerMenu.addItem(.separator())
         item("Stop timer", Countdown.shared.text == nil ? nil : #selector(stopTimer), in: timerMenu)
         timer.submenu = timerMenu
         submenu.addItem(timer)
+        let sounds = NSMenuItem(title: "Sounds", action: nil, keyEquivalent: "")
+        let soundsMenu = NSMenu()
+        for kind in SoundKind.allCases { soundsMenu.addItem(soundMenu(kind, title: "\(kind.title): \(Sounds.name(kind) ?? "off")")) }
+        sounds.submenu = soundsMenu
+        submenu.addItem(sounds)
         let awake = NSMenuItem(title: "Keep Mac awake", action: nil, keyEquivalent: "")
         awake.state = KeepAwake.shared.isOn ? .on : .off
         let awakeMenu = NSMenu()
@@ -1683,6 +1693,7 @@ private extension NSScreen {
             entry.state = extra.isOn ? .on : .off
             entry.representedObject = extra.rawValue
             submenu.addItem(entry)
+            if extra == .devices { submenu.addItem(soundMenu(.battery, title: "Sound on low device battery")) }
         }
         let limits = NSMenuItem(title: "AI limits (Claude, Codex, Kimi)", action: nil, keyEquivalent: "")
         limits.state = Extra.aiLimits.isOn ? .on : .off
@@ -1702,6 +1713,7 @@ private extension NSScreen {
         alarms.state = AILimits.alarmsOff ? .on : .off
         alarms.toolTip = "No bubble when a limit passes 90, 95, 99 and 100 percent"
         limitsMenu.addItem(alarms)
+        limitsMenu.addItem(soundMenu(.limits, title: "Sound on alarms"))
         limits.submenu = limitsMenu
         submenu.addItem(limits)
         parent.submenu = submenu
@@ -1710,6 +1722,29 @@ private extension NSScreen {
     @objc func startTimer(_ item: NSMenuItem) { Countdown.shared.start(seconds: TimeInterval(item.tag * 60)) }
     @objc func stopTimer() { Countdown.shared.stop() }
     @objc func openTimerChooser() { TimerModel.shared.onOpen?() }
+    // The sounds to choose from for one kind of notice, or none. A choice plays once, so it can be heard before it is kept.
+    private func soundMenu(_ kind: SoundKind, title: String) -> NSMenuItem {
+        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        let current = Sounds.name(kind)
+        for name in [Sounds.off] + Sounds.choices {
+            let entry = NSMenuItem(title: name == Sounds.off ? "No sound" : name, action: #selector(selectSound(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = "\(kind.rawValue)|\(name)"
+            entry.state = (name == Sounds.off ? current == nil : current == name) ? .on : .off
+            menu.addItem(entry)
+            if name == Sounds.off { menu.addItem(.separator()) }
+        }
+        parent.submenu = menu
+        return parent
+    }
+    @objc func selectSound(_ item: NSMenuItem) {
+        guard let pair = item.representedObject as? String else { return }
+        let parts = pair.split(separator: "|", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let kind = SoundKind(rawValue: parts[0]) else { return }
+        Sounds.set(kind, parts[1])
+        if parts[1] != Sounds.off { Sounds.play(named: parts[1]) }
+    }
     @objc func selectTimerDisplay(_ item: NSMenuItem) {
         guard let display = (item.representedObject as? String).flatMap(TimerDisplay.init) else { return }
         TimerDisplay.current = display

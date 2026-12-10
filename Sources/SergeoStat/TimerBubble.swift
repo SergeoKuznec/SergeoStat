@@ -233,3 +233,68 @@ struct TimerRow: View {
         }
     }
 }
+
+// Sounds for what pops up. Every kind of notice has its own: the end of the timer, the result of a speed check, an AI
+// limit, the name of a heavy process, a low battery. Each is one of the sounds below, or off.
+enum SoundKind: String, CaseIterable {
+    case timer, speed, limits, process, battery
+    var title: String {
+        switch self {
+        case .timer: "Timer end"
+        case .speed: "Speed check result"
+        case .limits: "AI limit"
+        case .process: "Process name on warnings"
+        case .battery: "Low device battery"
+        }
+    }
+    // The timer has the sound that comes with the app; the rest a small bell.
+    var standard: String { self == .timer ? Sounds.bundled : "Glass" }
+    fileprivate var key: String { "sound." + rawValue }
+}
+
+enum Sounds {
+    // "Notification" is a short sound that comes with the app; the others are the system's own.
+    static let bundled = "Notification"
+    static let off = "Off"
+    // The softer ones first; the last four are sharper or lower.
+    static let choices = [bundled, "Glass", "Hero", "Ping", "Bottle", "Submarine", "Tink", "Purr", "Pop", "Blow", "Frog", "Funk", "Morse", "Sosumi", "Basso"]
+
+    // Nil: this kind is silent.
+    static func name(_ kind: SoundKind) -> String? {
+        guard let stored = UserDefaults.standard.string(forKey: kind.key) else { return kind.standard }
+        if stored == off { return nil }
+        return choices.contains(stored) ? stored : kind.standard
+    }
+    static func set(_ kind: SoundKind, _ name: String) { UserDefaults.standard.set(name, forKey: kind.key) }
+
+    private static var playing: [NSSound] = []
+    private static var repeats: Timer?
+
+    // A fresh copy every time, so a sound still ringing does not cut the next one short.
+    static func play(named chosen: String) {
+        let path = chosen == bundled ? (Bundle.main.path(forResource: bundled, ofType: "mp3") ?? "/System/Library/Sounds/Glass.aiff")
+                                     : "/System/Library/Sounds/\(chosen).aiff"
+        guard let file = NSSound(contentsOfFile: path, byReference: true) else { return }
+        playing.removeAll { !$0.isPlaying }
+        playing.append(file)
+        file.play()
+    }
+
+    static func play(_ kind: SoundKind) { if let name = name(kind) { play(named: name) } }
+
+    // The timer rings three times, in step with the three beats of the bubble.
+    static func ring(_ kind: SoundKind, times: Int = 3, every interval: TimeInterval = 1.1) {
+        guard name(kind) != nil else { return }
+        repeats?.invalidate()
+        play(kind)
+        var left = times - 1
+        guard left > 0 else { return }
+        repeats = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { timer in
+            MainActor.assumeIsolated {
+                play(kind)
+                left -= 1
+                if left <= 0 { timer.invalidate(); repeats = nil }
+            }
+        }
+    }
+}

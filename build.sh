@@ -6,6 +6,7 @@ export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/build/module-cache"
 swift build -c release --disable-sandbox --scratch-path build/swift --cache-path build/cache --manifest-cache local -debug-info-format none
 mkdir -p build/SergeoStat.app/Contents/MacOS build/SergeoStat.app/Contents/Resources
 cp icon/AppIcon.icns build/SergeoStat.app/Contents/Resources/AppIcon.icns
+cp sounds/Notification.mp3 build/SergeoStat.app/Contents/Resources/Notification.mp3
 cp build/swift/release/SergeoStat build/SergeoStat.app/Contents/MacOS/SergeoStat
 cat > build/SergeoStat.app/Contents/Info.plist <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -15,8 +16,8 @@ cat > build/SergeoStat.app/Contents/Info.plist <<'PLIST'
 <key>CFBundleIdentifier</key><string>io.github.sergeokuznec.sergeostat</string>
 <key>CFBundleName</key><string>SergeoStat</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleVersion</key><string>48</string>
-<key>CFBundleShortVersionString</key><string>3.0.14</string>
+<key>CFBundleVersion</key><string>49</string>
+<key>CFBundleShortVersionString</key><string>3.0.15</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
