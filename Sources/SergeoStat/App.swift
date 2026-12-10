@@ -1563,9 +1563,7 @@ private extension NSScreen {
             return entry
         }
         for (slot, path) in FolderShortcuts.paths.enumerated() {
-            if path.isEmpty {
-                submenu.addItem(item("\(slot + 1). Choose folder…", #selector(pickFolder(_:)), slot))
-            } else {
+            if !path.isEmpty {
                 let place = NSMenuItem(title: "\(slot + 1). \(FolderShortcuts.title(path))", action: nil, keyEquivalent: "")
                 let actions = NSMenu()
                 let onBar = item("Show in bar", #selector(toggleBarFolder(_:)), slot)
@@ -1577,6 +1575,13 @@ private extension NSScreen {
                 place.submenu = actions
                 submenu.addItem(place)
             }
+        }
+        // One entry for a new folder: it takes the first free place.
+        if !submenu.items.isEmpty { submenu.addItem(.separator()) }
+        if let free = FolderShortcuts.paths.firstIndex(of: "") {
+            submenu.addItem(item("Add folder…", #selector(pickFolder(_:)), free))
+        } else {
+            submenu.addItem(withTitle: "All \(FolderShortcuts.count) places are taken", action: nil, keyEquivalent: "")
         }
         parent.submenu = submenu
         return parent

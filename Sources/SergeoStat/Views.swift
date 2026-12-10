@@ -672,7 +672,7 @@ struct ExpandedView: View {
     var showDevices = false
     var showBusiest = false
     var showAILimits = false
-    // Four places, empty ones included; shown once any of them has a folder.
+    // The places, empty ones included; shown once any of them has a folder.
     var folders: [String] = []
     var openFolder: (Int) -> Void = { _ in }
     private var hasFolders: Bool { folders.contains { !$0.isEmpty } }
@@ -790,7 +790,7 @@ struct ExpandedView: View {
     private var folderGrid: some View {
         VStack(alignment: .leading, spacing: 6) {
             label("FOLDERS")
-            ForEach([0, 2], id: \.self) { first in
+            ForEach(Array(stride(from: 0, to: FolderShortcuts.shown(folders), by: 2)), id: \.self) { first in
                 HStack(spacing: 6) { folderButton(first); folderButton(first + 1) }
             }
         }

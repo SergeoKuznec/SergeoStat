@@ -35,9 +35,14 @@ enum Extra: String {
 
 // MARK: - Folder shortcuts
 
-// Up to four folders one click away in the panel. An empty string is a free place.
+// Up to six folders one click away in the panel. An empty string is a free place.
 enum FolderShortcuts {
-    static let count = 4
+    static let count = 6
+    // How many places the panel draws: four, and one more row once those are full or a later one is taken.
+    static func shown(_ paths: [String]) -> Int {
+        let last = paths.lastIndex { !$0.isEmpty } ?? -1
+        return min(count, max(4, (last + 3) / 2 * 2))
+    }
     private static let key = "folders"
     static var paths: [String] {
         let stored = UserDefaults.standard.stringArray(forKey: key) ?? []
