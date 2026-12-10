@@ -718,6 +718,7 @@ struct ExpandedView: View {
         hint
         separator
         networkDisk
+        separator
         loadUptime
         power
         if showDevices { separator;devices }
@@ -729,16 +730,19 @@ struct ExpandedView: View {
         VStack(alignment:.leading,spacing:12) {
             processError
             HStack(alignment:.top,spacing:0) {
-                column { ramChart;ramList;separator;memory;memoryStats;if hasFolders { separator;folderGrid } }
+                column { ramChart;ramList;separator;levelled { memory;memoryStats };if hasFolders { separator;folderGrid } }
                 columnSeparator
-                column { cpuChart;cpuList;separator;cores;loadUptime;if showAILimits { separator;aiLimits };if showBusiest { separator;busiest } }
+                column { cpuChart;cpuList;separator;levelled { cores;loadUptime };separator;power;if showAILimits { separator;aiLimits };if showBusiest { separator;busiest } }
                 columnSeparator
-                column { gpuChart;gpuList;separator;networkDisk;power;if showDevices { separator;devices } }
+                column { gpuChart;gpuList;separator;levelled { networkDisk };if showDevices { separator;devices } }
             }.fixedSize(horizontal:false,vertical:true)
             HStack(spacing:12) { hint;Spacer();Text("History · 2 minutes").font(.system(size:9)).foregroundStyle(muted);version;controls }
         }
     }
     private func column<Content:View>(@ViewBuilder _ content:()->Content) -> some View { VStack(alignment:.leading,spacing:12,content:content).frame(maxWidth:.infinity,alignment:.topLeading) }
+    // The block under the process lists has one height in all three columns, so the lines below it run level.
+    private func levelled<Content:View>(@ViewBuilder _ content:()->Content) -> some View { column(content).frame(minHeight:Self.levelHeight,alignment:.top) }
+    private static let levelHeight:CGFloat = 128
     private var columnSeparator:some View { Rectangle().fill(hairline).frame(width:1).padding(.horizontal,12) }
     private var separator:some View { Divider().overlay(hairline) }
     private var header:some View {

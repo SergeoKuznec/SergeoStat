@@ -1877,7 +1877,7 @@ private extension NSScreen {
         let name = process.name.count > 24 ? String(process.name.prefix(23)) + "…" : process.name
         let text = memory ? "\(name) · \(bytes(process.memory)) RAM" : "\(name) · \(Int(process.cpu.rounded()))% CPU"
         let target = widgets.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? widgets.first
-        target?.showDrop(text)
+        target?.showDrop(text, sound: .process)
     }
     @objc func toggleAIAlarms() { AILimits.alarmsOff.toggle() }
     @objc func toggleDemo() { demo.toggle() }
