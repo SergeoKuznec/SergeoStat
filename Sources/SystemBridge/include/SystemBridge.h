@@ -9,5 +9,5 @@ typedef struct { char name[16]; uint64_t received, sent; } NSInterface;
 int ns_network(NSInterface *interfaces, int capacity);
 // Hottest die sensor of the chip in °C; 0 when the Mac reports none.
 double ns_temperature(void);
-// The fastest fan's speed in revolutions per minute; 0 when every fan is still or the Mac has none.
-double ns_fan_rpm(void);
+// How hard the busiest fan works: 0 when it is still or idles at its lowest speed, up to 1 at its highest. 0 when the Mac has none.
+double ns_fan_level(void);

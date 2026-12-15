@@ -118,7 +118,7 @@ static int ns_smc_read(io_connect_t connection, const char *key, uint8_t *bytes,
     return 1;
 }
 
-double ns_fan_rpm(void) {
+double ns_fan_level(void) {
     // Kept between calls; only the collector queue comes here.
     static io_connect_t connection;
     static int failed;
@@ -136,7 +136,16 @@ double ns_fan_rpm(void) {
         char key[5] = { 'F', (char)('0' + i), 'A', 'c', 0 };
         if (!ns_smc_read(connection, key, bytes, &type) || type != ns_smc_key("flt ")) continue;
         float value; memcpy(&value, bytes, 4);
-        if (value > fastest && value < 20000) fastest = value;
+        if (value < 100 || value > 20000) continue;
+        // Against this fan's own range: a fan idling at its lowest speed is not cooling anything yet.
+        key[2] = 'M'; key[3] = 'n'; float low = 0, high = 0;
+        if (ns_smc_read(connection, key, bytes, &type) && type == ns_smc_key("flt ")) memcpy(&low, bytes, 4);
+        key[3] = 'x';
+        if (ns_smc_read(connection, key, bytes, &type) && type == ns_smc_key("flt ")) memcpy(&high, bytes, 4);
+        double level = high > low ? (value - low) / (high - low) : (value > 2500 ? 1 : 0);
+        if (level < 0) level = 0;
+        if (level > 1) level = 1;
+        if (level > fastest) fastest = level;
     }
     return fastest;
 }

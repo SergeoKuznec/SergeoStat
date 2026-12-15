@@ -325,7 +325,7 @@ struct CompactView: View {
     private var lowDevice: Bool { showDevices && sample.devices.contains { $0.isLow } }
     private var temperatureTextWidth: CGFloat { max(Self.textWidth(temperatureText ?? ""), Self.textWidth("\(full)°")) }
     // A turning fan beside the temperature while the cooling runs; the room is taken only then.
-    private var fanOn: Bool { (sample.fan ?? 0) > 100 }
+    private var fanOn: Bool { (sample.fan ?? 0) > 0.12 }
     private static let fanWidth: CGFloat = 12
     private var temperatureWidth: CGFloat { temperatureTextWidth + (fanOn ? Self.fanWidth : 0) }
     private func temperatureView(_ text: String) -> some View {
