@@ -95,3 +95,48 @@ double ns_temperature(void) {
     }
     return hottest;
 }
+
+// MARK: - Fans, read from the system management controller
+
+typedef struct { uint8_t major, minor, build, reserved; uint16_t release; } NSSMCVersion;
+typedef struct { uint16_t version, length; uint32_t cpuPLimit, gpuPLimit, memPLimit; } NSSMCLimit;
+typedef struct { uint32_t dataSize, dataType; uint8_t dataAttributes; } NSSMCInfo;
+typedef struct { uint32_t key; NSSMCVersion vers; NSSMCLimit limit; NSSMCInfo info; uint8_t result, status, data8; uint32_t data32; uint8_t bytes[32]; } NSSMCCall;
+
+static uint32_t ns_smc_key(const char *s) { return ((uint32_t)s[0] << 24) | ((uint32_t)s[1] << 16) | ((uint32_t)s[2] << 8) | (uint32_t)s[3]; }
+
+// One key; the value's bytes, or 0 when the key is missing.
+static int ns_smc_read(io_connect_t connection, const char *key, uint8_t *bytes, uint32_t *type) {
+    NSSMCCall in, out; size_t size = sizeof(NSSMCCall);
+    memset(&in, 0, sizeof in); memset(&out, 0, sizeof out);
+    in.key = ns_smc_key(key); in.data8 = 9;
+    if (IOConnectCallStructMethod(connection, 2, &in, sizeof in, &out, &size) != KERN_SUCCESS || out.result != 0) return 0;
+    in.info.dataSize = out.info.dataSize; *type = out.info.dataType; in.data8 = 5;
+    memset(&out, 0, sizeof out); size = sizeof(NSSMCCall);
+    if (IOConnectCallStructMethod(connection, 2, &in, sizeof in, &out, &size) != KERN_SUCCESS || out.result != 0) return 0;
+    memcpy(bytes, out.bytes, 32);
+    return 1;
+}
+
+double ns_fan_rpm(void) {
+    // Kept between calls; only the collector queue comes here.
+    static io_connect_t connection;
+    static int failed;
+    if (failed) return 0;
+    if (!connection) {
+        io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"));
+        if (!service || IOServiceOpen(service, mach_task_self(), 0, &connection) != KERN_SUCCESS) { failed = 1; if (service) IOObjectRelease(service); return 0; }
+        IOObjectRelease(service);
+    }
+    uint8_t bytes[32]; uint32_t type;
+    if (!ns_smc_read(connection, "FNum", bytes, &type) || bytes[0] == 0) return 0;
+    int count = bytes[0] > 4 ? 4 : bytes[0];
+    double fastest = 0;
+    for (int i = 0; i < count; i++) {
+        char key[5] = { 'F', (char)('0' + i), 'A', 'c', 0 };
+        if (!ns_smc_read(connection, key, bytes, &type) || type != ns_smc_key("flt ")) continue;
+        float value; memcpy(&value, bytes, 4);
+        if (value > fastest && value < 20000) fastest = value;
+    }
+    return fastest;
+}

@@ -322,7 +322,14 @@ struct CompactView: View {
     private var temperatureText: String? { showTemperature ? sample.temperature.map { "\(Int($0.rounded()))°" } : nil }
     private var networkText: String? { showNetwork ? "↓\(shortRate(sample.received)) ↑\(shortRate(sample.sent))" : nil }
     private var lowDevice: Bool { showDevices && sample.devices.contains { $0.isLow } }
-    private var temperatureWidth: CGFloat { max(Self.textWidth(temperatureText ?? ""), Self.textWidth("\(full)°")) }
+    private var temperatureTextWidth: CGFloat { max(Self.textWidth(temperatureText ?? ""), Self.textWidth("\(full)°")) }
+    // A turning fan beside the temperature while the cooling runs; the room is taken only then.
+    private var fanOn: Bool { (sample.fan ?? 0) > 100 }
+    private static let fanWidth: CGFloat = 12
+    private var temperatureWidth: CGFloat { temperatureTextWidth + (fanOn ? Self.fanWidth : 0) }
+    private func temperatureView(_ text: String) -> some View {
+        HStack(spacing: 0) { faint(text, temperatureTextWidth);if fanOn { FanIcon() } }.frame(width: temperatureWidth)
+    }
     private var networkWidth: CGFloat { Self.textWidth("↓999K ↑999K") }
     private var timerWidth: CGFloat { max(Self.textWidth(timerText ?? ""), Self.textWidth("00:00")) }
     private static let iconWidth: CGFloat = 13
@@ -500,7 +507,7 @@ struct CompactView: View {
         case .rings: ringRow
         case .cpu: Text(cpuText).frame(width: cpuWidth, alignment: tight ? .trailing : .center)
         case .gpu: Text(gpuText).frame(width: gpuWidth, alignment: tight ? .leading : .center)
-        case .temperature: if let temperatureText { faint(temperatureText, temperatureWidth) }
+        case .temperature: if let temperatureText { temperatureView(temperatureText) }
         case .ram: Text(ramText).frame(width: ramWidth, alignment: tight ? .trailing : .center)
         case .power: if let powerText { Text(powerText).frame(width: powerWidth, alignment: tight ? .leading : .center) }
         case .network: if let networkText { faint(networkText, networkWidth) }
@@ -553,7 +560,7 @@ struct CompactView: View {
                     if !rings.isEmpty { ringRow.padding(.trailing, half) }
                     Text(cpuText).frame(width: cpuWidth, alignment: tight ? .trailing : .center)
                     Text(gpuText).frame(width: gpuWidth, alignment: tight ? .leading : .center).padding(.leading, half).overlay(alignment: .leading) { divider }
-                    if let temperatureText { faint(temperatureText, temperatureWidth).padding(.leading, half).overlay(alignment: .leading) { divider } }
+                    if let temperatureText { temperatureView(temperatureText).padding(.leading, half).overlay(alignment: .leading) { divider } }
                 }
                 .padding(.leading, leftMargin + (tight ? earPadding : 0))
                 .frame(width: leftEar, alignment: tight ? .leading : .center)
@@ -575,7 +582,7 @@ struct CompactView: View {
                 // The temperature belongs to the chip's readings: next to GPU, as on a notched screen.
                 HStack(spacing: 2) {
                     Text(gpuText).frame(width: gpuWidth)
-                    if let temperatureText { faint(temperatureText, temperatureWidth) }
+                    if let temperatureText { temperatureView(temperatureText) }
                 }
                 between
                 Text(ramText).frame(width: ramWidth)
@@ -882,3 +889,14 @@ func shortRate(_ v:Double) -> String {
 }
 func rate(_ v:Double) -> String { v >= 1_048_576 ? String(format:"%.1f MB/s",v/1_048_576):String(format:"%.0f KB/s",v/1024) }
 func uptime(_ v:Double) -> String { let h=Int(v)/3600;return h>=24 ? "\(h/24) d \(h%24) h":"\(h) h \(Int(v)/60%60) min" }
+
+// A fan that turns while the Mac's fans do. Ten frames a second are enough to read as turning, and cost next to nothing.
+struct FanIcon: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.1)) { context in
+            Image(systemName: "fan.fill").font(.system(size: 9))
+                .rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate * 540))
+                .frame(width: 12).opacity(0.65)
+        }.accessibilityLabel("Fan running")
+    }
+}

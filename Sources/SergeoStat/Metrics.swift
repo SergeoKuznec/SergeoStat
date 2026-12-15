@@ -25,7 +25,7 @@ struct Sample: Codable {
     var used: UInt64 = 0
     var topGPU: [GPUProcessSample] = []; var gpuState = GPUState.measuring
     // Filled only while the matching extra is on.
-    var temperature: Double?; var devices: [DeviceBattery] = []; var busiest: [BusyApp] = []; var busiestSpan = 0.0
+    var temperature: Double?; var fan: Double?; var devices: [DeviceBattery] = []; var busiest: [BusyApp] = []; var busiestSpan = 0.0
     var thermalName: String { ["Normal", "Fair", "Serious", "Critical"][min(max(thermal, 0), 3)] }
     var pressureName: String { pressure == 4 ? "Critical" : pressure == 2 ? "Elevated" : pressure == 1 ? "Normal" : "Unavailable" }
 }
@@ -465,7 +465,7 @@ final class Monitor: ObservableObject, @unchecked Sendable {
         let totals = !justExpanded
         if totals { latest = collector.collect() }
         // The open panel always shows it; the closed bar only when asked to, so otherwise the sensor is left alone.
-        if expanded || (totals && (Extra.temperature.isOn || Extra.temperatureElsewhere.isOn)) { let value = ns_temperature(); latest.temperature = value > 0 ? value : nil }
+        if expanded || (totals && (Extra.temperature.isOn || Extra.temperatureElsewhere.isOn)) { let value = ns_temperature(); latest.temperature = value > 0 ? value : nil; latest.fan = ns_fan_rpm() }
         let now = ProcessInfo.processInfo.systemUptime
         let interval = (expanded || (latest.alert > 0 && !Alerts.muted && OffenderName.isShown)) ? 2.9 : 9.5
         let listProcesses = justExpanded || now - lastProcesses >= interval
