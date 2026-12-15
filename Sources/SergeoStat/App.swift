@@ -645,6 +645,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         let builtIn = CGDisplayIsBuiltin(screen.displayID) != 0
         root.showTemperature = Extra.temperature.isOnBar(builtIn: builtIn)
         root.showNetwork = Extra.network.isOn
+        root.showDisk = Extra.disk.isOn
         root.timerText = TimerDisplay.current == .bar ? Countdown.shared.text : nil
         root.awake = KeepAwake.shared.isOn
         root.showDevices = Extra.devices.isOn
@@ -1691,6 +1692,7 @@ private extension NSScreen {
         submenu.addItem(.separator())
         let readings: [(String, Extra)] = [("Chip temperature in bar", .temperature), ("Chip temperature in bar, other monitors only", .temperatureElsewhere),
                                            ("Network speed in bar", .network),
+                                           ("Free disk space in bar", .disk),
                                            ("Device batteries", .devices), ("Busiest apps in the last hour", .busiest)]
         for (title, extra) in readings {
             let entry = NSMenuItem(title: title, action: #selector(toggleExtra(_:)), keyEquivalent: "")

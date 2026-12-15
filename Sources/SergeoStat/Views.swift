@@ -241,6 +241,7 @@ struct CompactView: View {
     var showPower = false
     var showTemperature = false
     var showNetwork = false
+    var showDisk = false
     var timerText: String? = nil
     var awake = false
     var showDevices = false
@@ -331,6 +332,9 @@ struct CompactView: View {
         HStack(spacing: 0) { faint(text, temperatureTextWidth);if fanOn { FanIcon() } }.frame(width: temperatureWidth)
     }
     private var networkWidth: CGFloat { Self.textWidth("↓999K ↑999K") }
+    // Free of all, as the RAM reading is used of all.
+    private var diskText: String? { showDisk && sample.diskTotal > 0 ? usedOfTotal(sample.diskFree, sample.diskTotal) : nil }
+    private var diskWidth: CGFloat { Self.textWidth("999.9/9999 GB") }
     private var timerWidth: CGFloat { max(Self.textWidth(timerText ?? ""), Self.textWidth("00:00")) }
     private static let iconWidth: CGFloat = 13
     private var folderWidth: CGFloat { hasFolder ? Self.iconWidth + gap : 0 }
@@ -363,6 +367,7 @@ struct CompactView: View {
     private var tailWidth: CGFloat {
         var widths: [CGFloat] = []
         if networkText != nil { widths.append(networkWidth) }
+        if diskText != nil { widths.append(diskWidth) }
         if timerText != nil { widths.append(timerWidth) }
         if awake { widths.append(Self.iconWidth) }
         if lowDevice { widths.append(Self.iconWidth) }
@@ -376,6 +381,7 @@ struct CompactView: View {
     }
     @ViewBuilder private var tail: some View {
         if let networkText { faint(networkText, networkWidth) }
+        if let diskText { faint(diskText, diskWidth) }
         // The countdown is being watched: full strength.
         if let timerText { Text(timerText).frame(width: timerWidth) }
         if awake { icon("cup.and.saucer.fill") }
@@ -451,7 +457,7 @@ struct CompactView: View {
     }
 
     // The readings one by one, for a bar that moves them across the notch.
-    enum Block: Hashable { case rings, cpu, gpu, temperature, ram, power, network, timer, awake, battery, offender, folder }
+    enum Block: Hashable { case rings, cpu, gpu, temperature, ram, power, network, disk, timer, awake, battery, offender, folder }
     var blocks: [Block] {
         var all: [Block] = rings.isEmpty ? [] : [.rings]
         all += [.cpu, .gpu]
@@ -459,6 +465,7 @@ struct CompactView: View {
         all.append(.ram)
         if powerText != nil { all.append(.power) }
         if networkText != nil { all.append(.network) }
+        if diskText != nil { all.append(.disk) }
         if timerText != nil { all.append(.timer) }
         if awake { all.append(.awake) }
         if lowDevice { all.append(.battery) }
@@ -483,6 +490,7 @@ struct CompactView: View {
         case .ram: ramWidth
         case .power: powerWidth
         case .network: networkWidth
+        case .disk: diskWidth
         case .timer: timerWidth
         case .awake, .battery, .folder: Self.iconWidth
         case .offender: offender.map { offenderWidth($0) } ?? 0
@@ -511,6 +519,7 @@ struct CompactView: View {
         case .ram: Text(ramText).frame(width: ramWidth, alignment: tight ? .trailing : .center)
         case .power: if let powerText { Text(powerText).frame(width: powerWidth, alignment: tight ? .leading : .center) }
         case .network: if let networkText { faint(networkText, networkWidth) }
+        case .disk: if let diskText { faint(diskText, diskWidth) }
         case .timer: if let timerText { Text(timerText).frame(width: timerWidth) }
         case .awake: icon("cup.and.saucer.fill")
         case .battery: icon("battery.25percent")

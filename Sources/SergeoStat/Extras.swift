@@ -5,7 +5,7 @@ import IOKit.pwr_mgt
 // Optional readings and tools. A fresh install has only the device batteries on; the rest wait for the right-click menu.
 // A reading that is off is not collected.
 enum Extra: String {
-    case temperature = "showTemperature", network = "showNetwork", devices = "showDevices", busiest = "showBusiest"
+    case temperature = "showTemperature", network = "showNetwork", disk = "showDisk", devices = "showDevices", busiest = "showBusiest"
     case aiLimits = "showAILimits", aiLimitsInBar = "showAILimitsInBar"
     // The bar choices again, for every screen but the Mac's built-in one.
     case temperatureElsewhere = "showTemperatureElsewhere", aiLimitsElsewhere = "showAILimitsElsewhere"
