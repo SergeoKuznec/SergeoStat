@@ -8,13 +8,15 @@ enum Extra: String {
     case temperature = "showTemperature", network = "showNetwork", disk = "showDisk", devices = "showDevices", busiest = "showBusiest"
     case aiLimits = "showAILimits", aiLimitsInBar = "showAILimitsInBar"
     // The bar choices again, for every screen but the Mac's built-in one.
-    case temperatureElsewhere = "showTemperatureElsewhere", aiLimitsElsewhere = "showAILimitsElsewhere"
+    case temperatureElsewhere = "showTemperatureElsewhere", diskElsewhere = "showDiskElsewhere", aiLimitsElsewhere = "showAILimitsElsewhere"
     var isOn: Bool { UserDefaults.standard.object(forKey: rawValue) as? Bool ?? (self == .devices) }
     // "Everywhere" and "other screens only" are one choice: ticking either unticks the other.
     private var partner: Extra? {
         switch self {
         case .temperature: .temperatureElsewhere
         case .temperatureElsewhere: .temperature
+        case .disk: .diskElsewhere
+        case .diskElsewhere: .disk
         case .aiLimitsInBar: .aiLimitsElsewhere
         case .aiLimitsElsewhere: .aiLimitsInBar
         default: nil
