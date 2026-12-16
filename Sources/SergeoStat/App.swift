@@ -673,7 +673,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         }
         // The arrow takes the readings off the right side; the dynamic bar's own sign brings them back to it.
         let clears = ClearArrow.isOn && notchWidth > 0
-        if clears { IconSpace.shared.refresh(olderThan: 30) }
+        if clears || movesWithMenus { IconSpace.shared.refresh(olderThan: 30) }
         if notchWidth > 0 && (movesWithMenus || clears) {
             // Set before the room is measured: the sign has its place on the bar.
             root.uncoverSign = clears
@@ -689,6 +689,11 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
             root.uncoverSign = clears || root.split.map { $0 < root.usualSplit } == true
         }
         if notchWidth == 0 { root.uncoverSign = clearOfMenus != nil && movesWithMenus }
+        if root.uncoverSign && !uncovering {
+            let edge = notchWidth > 0 ? headerCenter + notchWidth / 2 : screen.frame.minX + (clearOfMenus ?? 0)
+            root.uncoverSign = root.needsSign(endingAt: { edge + (notchWidth > 0 ? 0 : $0.leftEar + $0.flare) + $0.rightEar + $0.flare },
+                                              icons: IconSpace.shared.reach.map { screen.frame.maxX - $0 })
+        }
         if uncovering { root.secondsBack = max(0, uncoverUntil - ProcessInfo.processInfo.systemUptime) }
         // The panel hangs centred under the bar. Where the screen edge would push it aside, the bar is even while it is open.
         if isExpanded && (root.fitted || root.split != nil) && notchWidth > 0 {

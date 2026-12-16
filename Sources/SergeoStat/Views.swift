@@ -480,6 +480,13 @@ struct CompactView: View {
     }
     // As the fixed arrangement has it: everything before RAM is on the left.
     var usualSplit: Int { blocks.firstIndex(of: .ram) ?? 0 }
+    // The sign is there to reach icons: with none under the bar it has no work. `end` is where the bar would end
+    // without the sign, `icons` where the leftmost icon begins; unread, it counts as under the bar.
+    func needsSign(endingAt end: (CompactView) -> CGFloat, icons: CGFloat?) -> Bool {
+        var bare = self
+        bare.uncoverSign = false
+        return icons.map { end(bare) > $0 } ?? true
+    }
     // The bar moved out of the way of the icons. `room` points lie between the screen's edge and the notch;
     // `clear`, where known, between the notch and the leftmost icon. Then no more readings go left than it takes,
     // and the bar ends just short of that icon; otherwise as many go as there is room for.
