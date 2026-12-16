@@ -624,9 +624,38 @@ enum AgyUsage {
 
 // MARK: - Views
 
-// The logo inside a ring of what is left of the 5 hour limit: a full green circle when nothing is used. A grey
-// stripe runs with the clock and eats it; over the last tenth the rest turns orange. Used up, the logo fades and
-// green comes back against the clock, the circle closing when the limit returns. An arrowhead on the end of the
+// The colours of the rings: what is left (and what comes back) and the last tenth. The grey that eats it stays.
+enum RingColors: String, CaseIterable {
+    case green, mint, blue, white
+    static let key = "ringColors"
+    static var current: RingColors {
+        get { UserDefaults.standard.string(forKey: key).flatMap(RingColors.init) ?? .green }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
+    }
+    var title: String { rawValue.capitalized }
+    // White turns to dark on a light bar, as the text does. Solid colours: the arrowhead overlaps its stripe.
+    func left(_ scheme: ColorScheme) -> Color {
+        switch self {
+        case .green: return Color(.sRGB, red: 0.2, green: 0.78, blue: 0.35)
+        case .mint: return Color(.sRGB, red: 0.43, green: 0.86, blue: 0.75)
+        case .blue: return Color(.sRGB, red: 0.25, green: 0.61, blue: 1)
+        case .white: return Color(white: scheme == .dark ? 0.9 : 0.22)
+        }
+    }
+    var low: Color {
+        switch self {
+        case .mint: return Color(.sRGB, red: 1, green: 0.63, blue: 0.48)
+        case .white: return Color(.sRGB, red: 1, green: 0.72, blue: 0.3)
+        case .green, .blue: return Color(.sRGB, red: 1, green: 0.69, blue: 0.13)
+        }
+    }
+    // For the menu, where "primary" has no surface to stand on.
+    var swatch: NSColor { NSColor(left(.dark)) }
+}
+
+// The logo inside a ring of what is left of the 5 hour limit: a full circle, green by default, when nothing is used. A grey
+// stripe runs with the clock and eats it; over the last tenth the rest turns to the warning colour. Used up, the
+// logo fades and the ring's colour comes back against the clock, the circle closing when the limit returns. An arrowhead on the end of the
 // moving stripe shows which way it goes.
 struct UsageRing: View {
     let service: AIService
@@ -635,8 +664,9 @@ struct UsageRing: View {
     // Of a used up limit: how long until it is back.
     var back: Comeback? = nil
 
-    private static let green = Color(.sRGB, red: 0.2, green: 0.78, blue: 0.35)
-    private static let orange = Color(.sRGB, red: 1, green: 0.69, blue: 0.13)
+    // Read here, so that a ring redraws as soon as another choice is made in the menu.
+    @AppStorage(RingColors.key) private var colors: RingColors = .green
+    @Environment(\.colorScheme) private var scheme
     private static let grey = Color(.sRGB, red: 0.49, green: 0.49, blue: 0.53)
 
     private var spent: Bool { (used?.rounded() ?? 0) >= 100 }
@@ -651,7 +681,7 @@ struct UsageRing: View {
                 // What is left, drawn only where the grey has not been: under it the colour would show as a rim.
                 // The grey never quite closes: what is left stays in sight until it is all gone.
                 let part = used >= 1 ? min(used / 100, 0.93) : 0
-                Circle().trim(from: CGFloat(bodyEnd(part)), to: 1).stroke(used >= 90 ? Self.orange : Self.green, style: StrokeStyle(lineWidth: line, lineCap: .butt))
+                Circle().trim(from: CGFloat(bodyEnd(part)), to: 1).stroke(used >= 90 ? colors.low : colors.left(scheme), style: StrokeStyle(lineWidth: line, lineCap: .butt))
                     .rotationEffect(.degrees(-90)).padding(head / 2)
                 if part > 0 { stripe(part, Self.grey, way: 1) }
             } else {
@@ -660,7 +690,7 @@ struct UsageRing: View {
             if spent {
                 if let back {
                     TimelineView(.periodic(from: .now, by: 30)) { time in
-                        stripe(back.passed(time.date), Self.green, way: -1)
+                        stripe(back.passed(time.date), colors.left(scheme), way: -1)
                     }
                 }
             }

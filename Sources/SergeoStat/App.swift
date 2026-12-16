@@ -1736,6 +1736,7 @@ extension NSScreen {
             entry.representedObject = extra.rawValue
             limitsMenu.addItem(entry)
         }
+        limitsMenu.addItem(colorMenu("Ring color", RingColors.allCases.map { ($0.title, $0.rawValue, $0.swatch) }, RingColors.current.rawValue, #selector(selectRingColors(_:))))
         limitsMenu.addItem(.separator())
         let alarms = NSMenuItem(title: "Turn off alarms", action: #selector(toggleAIAlarms), keyEquivalent: "")
         alarms.target = self
@@ -1910,6 +1911,7 @@ extension NSScreen {
         let target = widgets.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? widgets.first
         target?.showDrop(text, sound: .process)
     }
+    @objc func selectRingColors(_ item: NSMenuItem) { if let colors = (item.representedObject as? String).flatMap(RingColors.init) { RingColors.current = colors; widgets.forEach { $0.refresh() } } }
     @objc func toggleAIAlarms() { AILimits.alarmsOff.toggle() }
     @objc func toggleDemo() { demo.toggle() }
     @objc func quit() { NSApp.terminate(nil) }
