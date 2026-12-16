@@ -16,8 +16,8 @@ cat > build/SergeoStat.app/Contents/Info.plist <<'PLIST'
 <key>CFBundleIdentifier</key><string>io.github.sergeokuznec.sergeostat</string>
 <key>CFBundleName</key><string>SergeoStat</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleVersion</key><string>55</string>
-<key>CFBundleShortVersionString</key><string>3.0.21</string>
+<key>CFBundleVersion</key><string>56</string>
+<key>CFBundleShortVersionString</key><string>3.0.22</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
