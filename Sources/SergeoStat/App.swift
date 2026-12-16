@@ -650,6 +650,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         root.awake = KeepAwake.shared.isOn
         root.showDevices = Extra.devices.isOn
         root.hasFolder = FolderShortcuts.barSlot != nil
+        root.textSize = BarTextSize.current
         root.fitted = FittedBar.isOn
         root.tight = CompactBar.isOn && CGDisplayIsBuiltin(screen.displayID) != 0
         root.openFolder = { [weak header] in header?.cornerClicked?() }
@@ -1641,6 +1642,9 @@ extension NSScreen {
         // White glass always has dark text; with the main screen kept black, the choice still counts there.
         if BarColor.current.isLight && !MainScreenBlack.isOn { textItem.submenu=nil }
         menu.addItem(textItem)
+        let sizeItem=NSMenuItem(title:"Text size in bar",action:nil,keyEquivalent:"");let sizes=NSMenu()
+        for size in BarTextSize.allCases { let item=NSMenuItem(title:size.title,action:#selector(selectTextSize(_:)),keyEquivalent:"");item.target=self;item.representedObject=size.rawValue;item.state=size == BarTextSize.current ? .on:.off;sizes.addItem(item) }
+        sizeItem.submenu=sizes;menu.addItem(sizeItem)
         let power=NSMenuItem(title:"Power use in bar (watts)",action:#selector(togglePower),keyEquivalent:"");power.target=self;power.state=PowerReading.isShown ? .on:.off;menu.addItem(power)
         menu.addItem(extrasMenu())
         let muted=NSMenuItem(title:"No alerts",action:#selector(toggleAlerts),keyEquivalent:"");muted.target=self;muted.state=Alerts.muted ? .on:.off;menu.addItem(muted)
@@ -1791,6 +1795,7 @@ extension NSScreen {
         parent.submenu=submenu;return parent
     }
     @objc func selectBarColor(_ item:NSMenuItem) { if let color=(item.representedObject as? String).flatMap(BarColor.init) { BarColor.current=color;widgets.forEach { $0.refresh() } } }
+    @objc func selectTextSize(_ item:NSMenuItem) { if let size=(item.representedObject as? String).flatMap(BarTextSize.init) { BarTextSize.current=size;widgets.forEach { $0.refresh() } } }
     @objc func toggleFitted() { FittedBar.isOn.toggle();widgets.forEach { $0.refresh() } }
     @objc func toggleCompact() { CompactBar.isOn.toggle();widgets.forEach { $0.refresh() } }
     @objc func toggleDynamic() {

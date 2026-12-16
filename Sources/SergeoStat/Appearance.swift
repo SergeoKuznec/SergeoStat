@@ -119,6 +119,18 @@ enum MainScreenBlack {
     }
 }
 
+// How large the bar's readings are written; the bar keeps its height, and grows only in width.
+enum BarTextSize: String, CaseIterable {
+    case small, normal, large
+    private static let key = "barTextSize"
+    static var current: BarTextSize {
+        get { UserDefaults.standard.string(forKey: key).flatMap(BarTextSize.init) ?? .normal }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
+    }
+    var title: String { rawValue.capitalized }
+    var points: CGFloat { self == .small ? 10 : self == .large ? 13 : 11 }
+}
+
 // Colour of the readings. Yellow, orange, red and pink are left out: warnings use that range.
 enum TextColor: String, CaseIterable {
     case white, gray, green, mint, cyan, blue, lavender

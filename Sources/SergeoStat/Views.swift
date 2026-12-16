@@ -236,6 +236,8 @@ struct CompactView: View {
     var barOpacity: Double? = nil
     private var opacity: Double { barOpacity ?? barColor.defaultOpacity }
     var textColor = TextColor.white
+    var textSize = BarTextSize.normal
+    private var points: CGFloat { textSize.points }
     var showOffender = false
     var alerts = true
     var showPower = false
@@ -278,7 +280,7 @@ struct CompactView: View {
     // Width of each curved wing outside the body that holds the readings.
     var flare: CGFloat { style == .flared ? (height * (tight ? 1.1 : 1.6)).rounded() : 0 }
 
-    private static let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .medium)
+    private var font: NSFont { .monospacedSystemFont(ofSize: points, weight: .medium) }
     // The room between two readings, half of it, and the margins at the ends.
     private var gap: CGFloat { 8 }
     private var half: CGFloat { gap / 2 }
@@ -289,7 +291,7 @@ struct CompactView: View {
     // Parts of macOS that cannot be quit: naming them in the bar gives nothing to act on.
     private static let unquittable: Set<String> = ["WindowServer", "kernel_task"]
 
-    private static func textWidth(_ text: String) -> CGFloat {
+    private func textWidth(_ text: String) -> CGFloat {
         ceil((text as NSString).size(withAttributes: [.font: font]).width) + 1
     }
 
@@ -308,36 +310,36 @@ struct CompactView: View {
     // figures by two digits, and the room for a third is left over next to the notch (`leftSpare`, `rightSpare`):
     // the bar keeps one width whatever the figures are, open or closed.
     private var full: String { tight && notchWidth > 0 ? "99" : "100" }
-    private func spare(_ width: CGFloat, _ widest: String) -> CGFloat { max(0, Self.textWidth(widest) - width) }
+    private func spare(_ width: CGFloat, _ widest: String) -> CGFloat { max(0, textWidth(widest) - width) }
     private var leftSpare: CGFloat { tight && notchWidth > 0 ? spare(cpuWidth, "CPU 100%") + spare(gpuWidth, "GPU 100%") : 0 }
     private var rightSpare: CGFloat { tight && notchWidth > 0 && powerText != nil ? spare(powerWidth, "100 W") : 0 }
-    private var cpuWidth: CGFloat { max(Self.textWidth(cpuText), Self.textWidth("CPU \(full)%")) }
-    private var gpuWidth: CGFloat { max(Self.textWidth(gpuText), Self.textWidth("GPU \(full)%")) }
-    private var ramWidth: CGFloat { max(Self.textWidth(ramText), Self.textWidth("RAM \(usedOfTotal(sample.total, sample.total))")) }
+    private var cpuWidth: CGFloat { max(textWidth(cpuText), textWidth("CPU \(full)%")) }
+    private var gpuWidth: CGFloat { max(textWidth(gpuText), textWidth("GPU \(full)%")) }
+    private var ramWidth: CGFloat { max(textWidth(ramText), textWidth("RAM \(usedOfTotal(sample.total, sample.total))")) }
     // Absent when the option is off or the Mac reports no power figure.
     private var powerText: String? { showPower ? sample.powerUse.map { watts($0) } : nil }
-    private var powerWidth: CGFloat { max(Self.textWidth(powerText ?? ""), Self.textWidth("\(full) W")) }
-    private func offenderWidth(_ process: ProcessSample) -> CGFloat { min(Self.offenderLimit, Self.textWidth(process.name)) }
+    private var powerWidth: CGFloat { max(textWidth(powerText ?? ""), textWidth("\(full) W")) }
+    private func offenderWidth(_ process: ProcessSample) -> CGFloat { min(Self.offenderLimit, textWidth(process.name)) }
 
     // Extras stay behind the main readings: after them, smaller and fainter. Widths are fixed against jitter.
     private var temperatureText: String? { showTemperature ? sample.temperature.map { "\(Int($0.rounded()))°" } : nil }
     private var networkText: String? { showNetwork ? "↓\(shortRate(sample.received)) ↑\(shortRate(sample.sent))" : nil }
     private var lowDevice: Bool { showDevices && sample.devices.contains { $0.isLow } }
-    private var temperatureTextWidth: CGFloat { max(Self.textWidth(temperatureText ?? ""), Self.textWidth("\(full)°")) }
+    private var temperatureTextWidth: CGFloat { max(textWidth(temperatureText ?? ""), textWidth("\(full)°")) }
     // A turning fan beside the temperature while the cooling runs; the room is taken only then.
     private var fanOn: Bool { (sample.fan ?? 0) > 0.12 }
     private static let fanWidth: CGFloat = 12
     private var temperatureWidth: CGFloat { temperatureTextWidth + (fanOn ? Self.fanWidth : 0) }
     private func temperatureView(_ text: String) -> some View {
-        HStack(spacing: 0) { faint(text, temperatureTextWidth);if fanOn { FanIcon() } }.frame(width: temperatureWidth)
+        HStack(spacing: 0) { faint(text, temperatureTextWidth);if fanOn { FanIcon(size: points - 2) } }.frame(width: temperatureWidth)
     }
-    private var networkWidth: CGFloat { Self.textWidth("↓999K ↑999K") }
+    private var networkWidth: CGFloat { textWidth("↓999K ↑999K") }
     // Free of all, as the RAM reading is used of all.
     private var diskText: String? { showDisk && sample.diskTotal > 0 ? usedOfTotal(sample.diskFree, sample.diskTotal) : nil }
-    private var diskWidth: CGFloat { Self.textWidth("999.9/9999 GB") }
-    private var timerWidth: CGFloat { max(Self.textWidth(timerText ?? ""), Self.textWidth("00:00")) }
-    private static let iconWidth: CGFloat = 13
-    private var folderWidth: CGFloat { hasFolder ? Self.iconWidth + gap : 0 }
+    private var diskWidth: CGFloat { textWidth("999.9/9999 GB") }
+    private var timerWidth: CGFloat { max(textWidth(timerText ?? ""), textWidth("00:00")) }
+    private var iconWidth: CGFloat { points + 2 }
+    private var folderWidth: CGFloat { hasFolder ? iconWidth + gap : 0 }
     private var ringSize: CGFloat { min(21, height - 4) }
     private var ringsWidth: CGFloat { rings.isEmpty ? 0 : CGFloat(rings.count) * (ringSize + ringGap) - ringGap + gap }
     private var ringRow: some View {
@@ -349,7 +351,7 @@ struct CompactView: View {
     private var folderOnRight: Bool { notchWidth > 0 && hasFolder && (split != nil || fitted && rightReadings < leftReadings) }
     private var leftWidth: CGFloat { (folderOnRight ? 0 : folderWidth) + leftReadings }
     private var rightWidth: CGFloat { rightReadings + (folderOnRight ? folderWidth : 0) + (offender.map { half + offenderWidth($0) } ?? 0) }
-    private var folderSign: some View { Image(systemName: "folder.fill").font(.system(size: 11)).frame(width: Self.iconWidth).opacity(0.75) }
+    private var folderSign: some View { Image(systemName: "folder.fill").font(.system(size: points)).frame(width: iconWidth).opacity(0.75) }
     // The folder sign ends the bar on its side: a little more room there, or it looks squeezed into the corner.
     private var folderMargin: CGFloat { tight ? 8 : 5 }
     private var leftMargin: CGFloat { hasFolder && !folderOnRight ? folderMargin : 0 }
@@ -360,7 +362,7 @@ struct CompactView: View {
         // On a notched screen the readings sit centred in their ear. A puffed up bar pushes them inwards.
         // A compact bar holds its readings against the outer end instead.
         let ear = tight || split != nil ? earPadding : folderOnRight ? (readingsEar - rightWidth - rightMargin) / 2 : (leftEar - leftWidth - leftMargin) / 2
-        let reach = swell.width + flare + (notchWidth > 0 ? ear : pillPadding) + folderMargin + Self.iconWidth + half + (folderOnRight ? signRoom : 0)
+        let reach = swell.width + flare + (notchWidth > 0 ? ear : pillPadding) + folderMargin + iconWidth + half + (folderOnRight ? signRoom : 0)
         return folderOnRight ? (width - reach)...width : 0...reach
     }
     // Width of the right-hand extras with the gaps before them.
@@ -369,15 +371,15 @@ struct CompactView: View {
         if networkText != nil { widths.append(networkWidth) }
         if diskText != nil { widths.append(diskWidth) }
         if timerText != nil { widths.append(timerWidth) }
-        if awake { widths.append(Self.iconWidth) }
-        if lowDevice { widths.append(Self.iconWidth) }
+        if awake { widths.append(iconWidth) }
+        if lowDevice { widths.append(iconWidth) }
         return widths.reduce(0) { $0 + gap + $1 }
     }
     private func faint(_ text: String, _ width: CGFloat) -> some View {
-        Text(text).font(.system(size: 10, design: .monospaced)).frame(width: width).opacity(0.65)
+        Text(text).font(.system(size: points - 1, design: .monospaced)).frame(width: width).opacity(0.65)
     }
     private func icon(_ name: String) -> some View {
-        Image(systemName: name).font(.system(size: 9)).frame(width: Self.iconWidth).opacity(0.65)
+        Image(systemName: name).font(.system(size: points - 2)).frame(width: iconWidth).opacity(0.65)
     }
     @ViewBuilder private var tail: some View {
         if let networkText { faint(networkText, networkWidth) }
@@ -492,7 +494,7 @@ struct CompactView: View {
         case .network: networkWidth
         case .disk: diskWidth
         case .timer: timerWidth
-        case .awake, .battery, .folder: Self.iconWidth
+        case .awake, .battery, .folder: iconWidth
         case .offender: offender.map { offenderWidth($0) } ?? 0
         }
     }
@@ -548,11 +550,11 @@ struct CompactView: View {
 
     // A pale upright line in the middle of the gap before a reading; drawn over it, so it takes no room of its own.
     private var divider: some View {
-        Rectangle().fill(Color.primary.opacity(tight ? 0.2 : 0)).frame(width: 1, height: 11).offset(x: -0.5)
+        Rectangle().fill(Color.primary.opacity(tight ? 0.2 : 0)).frame(width: 1, height: points).offset(x: -0.5)
     }
     // Between readings on a screen without a notch.
     @ViewBuilder private var between: some View {
-        if tight { Rectangle().fill(Color.primary.opacity(0.2)).frame(width: 1, height: 11) } else { Text("·").foregroundStyle(muted) }
+        if tight { Rectangle().fill(Color.primary.opacity(0.2)).frame(width: 1, height: points) } else { Text("·").foregroundStyle(muted) }
     }
 
     private func offenderText(_ process: ProcessSample) -> some View {
@@ -600,7 +602,7 @@ struct CompactView: View {
                     Text(powerText).frame(width: powerWidth)
                 }
                 // A thin line keeps the extras apart from the main readings.
-                if tailWidth > 0 { Rectangle().fill(Color.primary.opacity(0.22)).frame(width: 1, height: 10) }
+                if tailWidth > 0 { Rectangle().fill(Color.primary.opacity(0.22)).frame(width: 1, height: points - 1) }
                 tail
                 if let offender { offenderText(offender) }
             }
@@ -612,7 +614,7 @@ struct CompactView: View {
         .monospacedDigit()
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
-        .font(.system(size: 11, weight: .medium, design: .monospaced))
+        .font(.system(size: points, weight: .medium, design: .monospaced))
         // Warnings do not recolour the bar: tinted text is hard to read there, above all on white glass.
         .foregroundStyle(barColor.ink(textColor))
         .shadow(color: glows ? barColor.halo : .clear, radius: glows ? 2 : 0)
@@ -901,9 +903,10 @@ func uptime(_ v:Double) -> String { let h=Int(v)/3600;return h>=24 ? "\(h/24) d 
 
 // A fan that turns while the Mac's fans do. Ten frames a second are enough to read as turning, and cost next to nothing.
 struct FanIcon: View {
+    var size: CGFloat = 9
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.1)) { context in
-            Image(systemName: "fan.fill").font(.system(size: 9))
+            Image(systemName: "fan.fill").font(.system(size: size))
                 .rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate * 540))
                 .frame(width: 12).opacity(0.65)
         }.accessibilityLabel("Fan running")
