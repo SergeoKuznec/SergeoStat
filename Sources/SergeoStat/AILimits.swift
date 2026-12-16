@@ -18,6 +18,34 @@ struct Usage: Equatable {
     // The week, or the month on a plan that is counted by months.
     var long: Limit?
     var monthly = false
+
+    // A used up window stops the service, whichever of the two it is.
+    var isSpent: Bool { [session, long].contains { ($0?.used.rounded() ?? 0) >= 100 } }
+    // When a stopped service works again: at the later reset of its used up windows, so one time and not two.
+    func comeback(now: Date = Date()) -> Comeback? {
+        let week: TimeInterval = 7 * 86_400
+        return [(session, false), (long, true)].compactMap { limit, isLong -> Comeback? in
+            guard let limit, limit.used.rounded() >= 100, let resets = limit.resets, resets > now else { return nil }
+            guard isLong else { return Comeback(resets: resets, length: 5 * 3600) }
+            let month = monthly ? Calendar.current.date(byAdding: .month, value: -1, to: resets).map { resets.timeIntervalSince($0) } : nil
+            return Comeback(resets: resets, length: month ?? week)
+        }.max { $0.resets < $1.resets }
+    }
+}
+
+// The wait for a used up limit: when it ends and how long the whole window is.
+struct Comeback: Equatable {
+    let resets: Date
+    let length: TimeInterval
+    // The part of the window already behind, 0...1.
+    func passed(_ date: Date = Date()) -> Double { min(1, max(0, 1 - resets.timeIntervalSince(date) / length)) }
+    // "3 d 4 h", "2 h 15 min", "7 min": whole minutes, rounded up.
+    func left(_ date: Date = Date()) -> String {
+        let minutes = max(1, Int((resets.timeIntervalSince(date) / 60).rounded(.up)))
+        if minutes >= 1440 { return "\(minutes / 1440) d \(minutes % 1440 / 60) h" }
+        if minutes >= 60 { return "\(minutes / 60) h \(minutes % 60) min" }
+        return "\(minutes) min"
+    }
 }
 
 // Why a service that is on this Mac gives no figures, in a word for its card and in full for the pointer.
@@ -603,7 +631,10 @@ struct UsageRing: View {
     let service: AIService
     let used: Double?
     var size: CGFloat = 28
+    // Of a used up limit: a second ring runs the other way over the red one and closes when the limit is back.
+    var back: Comeback? = nil
     @Environment(\.colorScheme) private var scheme
+    private static let waiting = Color(.sRGB, red: 0.1, green: 0.75, blue: 0.68)
 
     private var arc: Color {
         guard let used, used > 90 else { return Color.primary.opacity(0.85) }
@@ -623,6 +654,14 @@ struct UsageRing: View {
             Circle().trim(from: 0, to: CGFloat((used ?? 0) / 100))
                 .stroke(arc, style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(-90))
+            if let back {
+                TimelineView(.periodic(from: .now, by: 30)) { time in
+                    Circle().trim(from: 0, to: CGFloat(back.passed(time.date)))
+                        .stroke(Self.waiting, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                        // Mirrored after the turn to the top: from twelve o'clock against the clock.
+                        .rotationEffect(.degrees(-90)).scaleEffect(x: -1, y: 1)
+                }
+            }
             logo.frame(width: size * 0.54, height: size * 0.54).opacity(used == nil ? 0.35 : 0.85)
             // From corner to corner of the ring, top left to bottom right, as on a "no entry" sign.
             if let used, used.rounded() >= 100 { Capsule().fill(arc).frame(width: size - line, height: line * 1.2).rotationEffect(.degrees(45)) }
@@ -630,7 +669,8 @@ struct UsageRing: View {
         .padding(line / 2)
         .frame(width: size, height: size)
         .accessibilityElement()
-        .accessibilityLabel("\(service.title) 5 hour limit \(used.map { "\(Int($0.rounded()))% used" } ?? "unknown")")
+        .accessibilityLabel(back.map { "\(service.title) limit used up, back in \($0.left())" }
+            ?? "\(service.title) 5 hour limit \(used.map { "\(Int($0.rounded()))% used" } ?? "unknown")")
     }
     @ViewBuilder private var logo: some View {
         if let mark = service.mark {
@@ -656,7 +696,7 @@ struct UsageCard: View {
         let session = usage?.session, long = usage?.long
         VStack(spacing: 5) {
             HStack(spacing: 7) {
-                UsageRing(service: service, used: session?.used)
+                UsageRing(service: service, used: usage?.isSpent == true ? 100 : session?.used, back: usage?.comeback())
                 // How much of the 5 hours is used (100% = nothing left), and under it when it comes back.
                 VStack(alignment: .leading, spacing: 0) {
                     Text(session.map { "\(Int($0.used.rounded()))%" } ?? "—").font(.system(size: 11, weight: .semibold))
@@ -675,8 +715,17 @@ struct UsageCard: View {
             }
             .help("\(service.title), \(usage?.monthly == true ? "monthly" : "weekly") limit")
             // Without figures the last line says why, in sight rather than only under the pointer.
-            Text(usage == nil ? problem?.short ?? "" : day(long?.resets)).font(.system(size: 9)).foregroundStyle(muted).frame(height: 11)
-                .help(usage == nil ? problem?.detail ?? "" : "")
+            // While a limit is used up, the time left to wait takes the place of the week's date.
+            TimelineView(.periodic(from: .now, by: 30)) { time in
+                if let back = usage?.comeback(now: time.date) {
+                    Text("back in \(back.left(time.date))").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(ink)
+                        .help("Back \(day(back.resets))")
+                } else {
+                    Text(usage == nil ? problem?.short ?? "" : day(long?.resets)).font(.system(size: 9)).foregroundStyle(muted)
+                        .help(usage == nil ? problem?.detail ?? "" : "")
+                }
+            }
+            .frame(height: 11)
         }
         .frame(width: width)
     }

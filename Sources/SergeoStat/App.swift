@@ -658,7 +658,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         if Extra.aiLimits.isOn && Extra.aiLimitsInBar.isOnBar(builtIn: builtIn) {
             // Only services with figures: an empty ring would be a permanent blank on a Mac without that tool.
             root.rings = AIService.allCases.compactMap { service in
-                AILimits.shared.usage[service].map { (service: service, used: $0.session?.used) }
+                AILimits.shared.usage[service].map { (service: service, used: $0.isSpent ? 100 : $0.session?.used, back: $0.comeback()) }
             }
         }
         if notchWidth > 0 && movesWithMenus {

@@ -254,7 +254,7 @@ struct CompactView: View {
     // Around a notch, how many of the readings, in their order, stand left of it; nil: the fixed arrangement.
     var split: Int?
     // 5 hour limits as rings between the folder sign and CPU; nil in a ring means no figure.
-    var rings: [(service: AIService, used: Double?)] = []
+    var rings: [(service: AIService, used: Double?, back: Comeback?)] = []
     // A bar that has stepped aside ends in a sign: a click brings it back for a moment, to reach the icons under it.
     var uncoverSign = false
     var uncover: () -> Void = {}
@@ -341,7 +341,7 @@ struct CompactView: View {
     private var ringSize: CGFloat { min(21, height - 4) }
     private var ringsWidth: CGFloat { rings.isEmpty ? 0 : CGFloat(rings.count) * (ringSize + ringGap) - ringGap + gap }
     private var ringRow: some View {
-        HStack(spacing: ringGap) { ForEach(rings, id: \.service) { UsageRing(service: $0.service, used: $0.used, size: ringSize) } }
+        HStack(spacing: ringGap) { ForEach(rings, id: \.service) { UsageRing(service: $0.service, used: $0.used, size: ringSize, back: $0.back) } }
     }
     private var leftReadings: CGFloat { ringsWidth + cpuWidth + gap + gpuWidth + (temperatureText == nil ? 0 : gap + temperatureWidth) }
     private var rightReadings: CGFloat { ramWidth + (powerText == nil ? 0 : gap + powerWidth) + tailWidth }
