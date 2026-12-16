@@ -731,12 +731,23 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     private var tuckFrames: Timer?
     private var tuckFrom: CGFloat = 0
     private var tuckStart: TimeInterval = 0
-    private static let tuckTime: TimeInterval = 0.3
+    private static let tuckTime: TimeInterval = 0.5
     // Where the bar stands when it is in its place, in screen coordinates.
     var barRect: NSRect { compactRest }
     var isBuiltIn: Bool { CGDisplayIsBuiltin(screen.displayID) != 0 }
 
-    func setTucked(_ value: Bool, instant: Bool = false) {
+    // The bar waits until the window has finished opening out, then leaves calmly. A window that only passes
+    // under it, on its way somewhere else, never moves it. It comes back as soon as the window is gone.
+    var coveredSince: TimeInterval?
+    private static let coverWait: TimeInterval = 1
+    func cover(_ covered: Bool) {
+        guard covered else { coveredSince = nil; setTucked(false); return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let since = coveredSince ?? now
+        coveredSince = since
+        if now - since >= Self.coverWait { setTucked(true) }
+    }
+    func setTucked(_ value: Bool) {
         guard value != tucked, !subscriptions.isEmpty else { return }
         tucked = value
         if value {
@@ -752,9 +763,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
             compact.orderFrontRegardless()
         }
         let target: CGFloat = value ? 1 : 0
-        if instant || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            tuckFrames?.invalidate()
-            tuckFrames = nil
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             tuck = target
             placeCompact()
             if value { compact.orderOut(nil) }
@@ -769,7 +778,8 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
 
     private func stepTuck() {
         let p = min(1, (ProcessInfo.processInfo.systemUptime - tuckStart) / Self.tuckTime)
-        let e = CGFloat(1 - pow(1 - p, 3))
+        // Soft at both ends.
+        let e = CGFloat(p * p * (3 - 2 * p))
         let target: CGFloat = tucked ? 1 : 0
         tuck = tuckFrom + (target - tuckFrom) * e
         placeCompact()
@@ -1815,20 +1825,12 @@ private extension NSScreen {
     private func startTuckWatch() {
         noteFrontApp()
         let workspace = NSWorkspace.shared.notificationCenter
-        observe(workspace, NSWorkspace.didActivateApplicationNotification) { $0.noteFrontApp(); $0.tuckSettles() }
-        observe(workspace, NSWorkspace.activeSpaceDidChangeNotification) { $0.tuckSettles() }
+        observe(workspace, NSWorkspace.didActivateApplicationNotification) { $0.noteFrontApp(); $0.updateTuck() }
+        observe(workspace, NSWorkspace.activeSpaceDidChangeNotification) { app in app.widgets.forEach { $0.coveredSince = nil }; app.updateTuck() }
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.updateTuck() } }
         timer.tolerance = 0.2
         RunLoop.main.add(timer, forMode: .common)
         tuckTimer = timer
-    }
-    // A window going full screen takes a moment to appear in the list. For that moment the bar follows at once and
-    // is looked at often, so that it vanishes with the change instead of showing and then sliding away.
-    private var settlingUntil: TimeInterval = 0
-    private func tuckSettles() {
-        settlingUntil = ProcessInfo.processInfo.systemUptime + 1.6
-        updateTuck()
-        for delay in [0.05, 0.12, 0.2, 0.3, 0.45, 0.65, 0.9, 1.25] { later(delay) { $0.updateTuck() } }
     }
     private func noteFrontApp() {
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid(), app.bundleIdentifier != nil { lastApp = app }
@@ -1845,7 +1847,7 @@ private extension NSScreen {
         }
         for widget in widgets {
             let reaches = covered.contains { $0.intersects(widget.barRect) }
-            widget.setTucked(reaches && (listed || !widget.isBuiltIn), instant: ProcessInfo.processInfo.systemUptime < settlingUntil)
+            widget.cover(reaches && (listed || !widget.isBuiltIn))
         }
     }
     @objc func toggleTuck() { TuckAway.isOn.toggle(); updateTuck() }
