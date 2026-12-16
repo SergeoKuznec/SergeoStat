@@ -1714,7 +1714,7 @@ extension NSScreen {
             submenu.addItem(entry)
             if extra == .devices { submenu.addItem(soundMenu(.battery, title: "Sound on low device battery")) }
         }
-        let limits = NSMenuItem(title: "AI limits (Claude, Codex, Kimi)", action: nil, keyEquivalent: "")
+        let limits = NSMenuItem(title: "AI limits (Claude, Codex, Kimi, Agy)", action: nil, keyEquivalent: "")
         limits.state = Extra.aiLimits.isOn ? .on : .off
         let limitsMenu = NSMenu()
         for (title, extra) in [("Show in panel", Extra.aiLimits), ("Also in bar", .aiLimitsInBar), ("Also in bar, other monitors only", .aiLimitsElsewhere)] {
@@ -1921,6 +1921,7 @@ extension NSScreen {
         chip.hide()
         ClaudeUsage.running.cancel()
         KimiUsage.running.cancel()
+        AgyUsage.running.cancel()
         KeepAwake.shared.set(.off)
     }
 }

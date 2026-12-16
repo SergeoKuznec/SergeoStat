@@ -1,8 +1,8 @@
 import SwiftUI
 import AppKit
 
-// How much of the Claude, Codex and Kimi subscription limits is used: the 5 hour window and the longer one.
-// Nothing is signed in to here. Claude's and Kimi's figures come from their own command line tools, Codex's
+// How much of the Claude, Codex, Kimi and Agy (Antigravity) subscription limits is used: the 5 hour window and the longer one.
+// Nothing is signed in to here. Claude's, Kimi's and Agy's figures come from their own command line tools, Codex's
 // from the records its tool keeps on disk, so they are as fresh as the last use of Codex on this Mac.
 
 struct Limit: Equatable {
@@ -28,16 +28,18 @@ struct UsageProblem: Equatable {
     static let noPlan = UsageProblem(short: "no plan limits", detail: "Claude Code is signed in without a Claude subscription, so there are no plan limits to show.")
     static let outdated = UsageProblem(short: "update Claude Code", detail: "This Claude Code is too old to tell its limits. In Terminal run: claude update")
     static let silent = UsageProblem(short: "no figures", detail: "Claude Code gave no figures. Try updating it: claude update")
+    static let agySilent = UsageProblem(short: "no figures", detail: "agy gave no figures. If it is not signed in, run agy in Terminal and sign in; otherwise try: agy update")
 }
 
 enum AIService: String, CaseIterable, Identifiable {
-    case claude, codex, kimi
+    case claude, codex, kimi, agy
     var id: String { rawValue }
     var title: String {
         switch self {
         case .claude: return "Claude"
         case .codex: return "Codex"
         case .kimi: return "Kimi"
+        case .agy: return "Agy"
         }
     }
     // Whether this Mac has anything to read: a command line tool, or the records Codex keeps.
@@ -46,6 +48,7 @@ enum AIService: String, CaseIterable, Identifiable {
         case .claude: return ClaudeUsage.tool != nil
         case .codex: return FileManager.default.fileExists(atPath: CodexUsage.sessions.path)
         case .kimi: return KimiUsage.tool != nil
+        case .agy: return AgyUsage.tool != nil
         }
     }
     // Shown when the tool is here but has nothing to say. One common reason is that this Mac was never
@@ -55,6 +58,7 @@ enum AIService: String, CaseIterable, Identifiable {
         case .claude: return "No figures yet. If this Mac isn't signed in to Claude Code, run: claude auth login"
         case .codex: return "No figures yet. Codex writes them as you use it on this Mac."
         case .kimi: return "No figures yet. If this Mac isn't signed in to Kimi Code, sign in there."
+        case .agy: return "No figures yet. If this Mac isn't signed in to Antigravity's command line tool, run agy and sign in."
         }
     }
     private var bundleIdentifier: String {
@@ -62,6 +66,7 @@ enum AIService: String, CaseIterable, Identifiable {
         case .claude: return "com.anthropic.claudefordesktop"
         case .codex: return "com.openai.codex"
         case .kimi: return "com.moonshot.kimichat"
+        case .agy: return "com.google.antigravity"
         }
     }
 
@@ -76,8 +81,8 @@ enum AIService: String, CaseIterable, Identifiable {
         return image
     }
 
-    // Claude's sign is white on orange, Codex's is dark on white, Kimi's white and blue on black:
-    // each is told from its tile by brightness.
+    // Claude's sign is white on orange, Codex's is dark on white, Kimi's white and blue on black,
+    // Antigravity's in many colours on white: each is told from its tile by brightness or colour.
     // Nil when the icon no longer looks like that, and a letter stands in.
     @MainActor private func cutOut(_ icon: NSImage) -> NSImage? {
         let side = 128
@@ -97,13 +102,17 @@ enum AIService: String, CaseIterable, Identifiable {
                 // The middle of the tile only: its rim and shadow are bright or dark too. Kimi's tile is
                 // sprayed with specks, so its letter and the dot above it are boxed in separately.
                 let boxed = (34...86 ~= x && 34...89 ~= y) || (86...101 ~= x && 27...42 ~= y)
-                let inside = (self == .kimi ? boxed : hypot(Double(x) - 63.5, Double(y) - 63.5) < 41) && alpha > 0.5
+                // Antigravity's arch is wide and low.
+                let wide = 18...110 ~= x && 24...104 ~= y
+                let inside = (self == .kimi ? boxed : self == .agy ? wide : hypot(Double(x) - 63.5, Double(y) - 63.5) < 41) && alpha > 0.5
                 let green = alpha > 0 ? Double(at[1]) / 255 / alpha : 0
                 let amount: Double
                 switch self {
                 case .claude: amount = (green - 0.6) / 0.3
                 case .codex: amount = (0.75 - green) / 0.35
                 case .kimi: amount = (green - 0.25) / 0.25
+                // Any colour has one of the three well below white.
+                case .agy: amount = alpha > 0 ? (0.9 - Double(min(at[0], at[1], at[2])) / 255 / alpha) / 0.2 : 0
                 }
                 let value = inside ? UInt8(min(1, max(0, amount)) * 255) : 0
                 at[0] = 0; at[1] = 0; at[2] = 0; at[3] = value
@@ -430,10 +439,49 @@ enum KimiUsage {
     }
 }
 
+// Antigravity's command line tool answers `usage` itself: no model is called. Only its Gemini models are shown;
+// the Claude and GPT ones it also offers are counted apart and are not the subscriptions of the other cards.
+enum AgyUsage {
+    static var tool: String? {
+        ["\(NSHomeDirectory())/.local/bin/agy", "/opt/homebrew/bin/agy", "/usr/local/bin/agy"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    static let running = RunningTool()
+
+    static func read() -> Usage? {
+        guard let tool else { return nil }
+        // Without a log file: otherwise every question would leave one behind.
+        let answer = runCommand(tool, ["--log-file", "/dev/null", "usage", "--json"], timeout: 30, environment: toolEnvironment(tool),
+                                directory: FileManager.default.temporaryDirectory, started: running.mark)
+        running.mark(0)
+        return answer.data.flatMap { parse($0) }
+    }
+
+    static func parse(_ data: Data) -> Usage? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let facts = (root["command"] as? [String: Any])?["data"] as? [String: Any],
+              let groups = facts["groups"] as? [[String: Any]] else { return nil }
+        let buckets = groups.flatMap { $0["buckets"] as? [[String: Any]] ?? [] }
+        let plain = ISO8601DateFormatter(), precise = ISO8601DateFormatter()
+        precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        // A bucket without a remaining part says nothing: not the same as used up.
+        func limit(_ id: String) -> Limit? {
+            guard let bucket = buckets.first(where: { $0["bucket_id"] as? String == id || $0["id"] as? String == id }),
+                  let left = (bucket["remaining_fraction"] as? NSNumber)?.doubleValue else { return nil }
+            let resets = (bucket["reset_time"] as? String).flatMap { plain.date(from: $0) ?? precise.date(from: $0) }
+            return Limit(used: min(100, max(0, (1 - left) * 100)), resets: resets)
+        }
+        let usage = Usage(session: limit("gemini-5h"), long: limit("gemini-weekly"))
+        return usage.session == nil && usage.long == nil ? nil : usage
+    }
+}
+
 // MARK: - Keeping them current
 
 // Reads only while the extra is on: Codex's file every minute, Claude's tool every five, as it starts a program,
-// and Kimi's every ten, as its server takes about 400 MB for the two seconds it runs.
+// Kimi's every ten, as its server takes about 400 MB for the two seconds it runs, and Agy's every ten as well
+// (about 200 MB for two seconds).
 @MainActor final class AILimits: ObservableObject {
     static let shared = AILimits()
     @Published private(set) var usage: [AIService: Usage] = [:]
@@ -455,6 +503,7 @@ enum KimiUsage {
     private var timer: Timer?
     private var lastClaude: Date?
     private var lastKimi: Date?
+    private var lastAgy: Date?
     private var reading = false
     // Counts the times the extra was turned off, so that a reading begun before is not taken afterwards.
     private var turn = 0
@@ -467,6 +516,7 @@ enum KimiUsage {
             timer = nil
             lastClaude = nil
             lastKimi = nil
+            lastAgy = nil
             turn += 1
             problem = [:]
             told = [:]
@@ -489,22 +539,25 @@ enum KimiUsage {
         if askClaude { lastClaude = Date() }
         let askKimi = lastKimi.map { Date().timeIntervalSince($0) >= 590 } != false
         if askKimi { lastKimi = Date() }
+        let askAgy = lastAgy.map { Date().timeIntervalSince($0) >= 590 } != false
+        if askAgy { lastAgy = Date() }
         queue.async { [weak self] in
             let codex = CodexUsage.read()
             let (claude, claudeProblem) = askClaude ? ClaudeUsage.read() : (nil, nil)
             let kimi = askKimi ? KimiUsage.read() : nil
+            let agy = askAgy ? AgyUsage.read() : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    if self.turn == begun { self.take(claude: claude, claudeProblem: claudeProblem, askedClaude: askClaude, kimi: kimi, askedKimi: askKimi, codex: codex) }
+                    if self.turn == begun { self.take(claude: claude, claudeProblem: claudeProblem, askedClaude: askClaude, kimi: kimi, askedKimi: askKimi, agy: agy, askedAgy: askAgy, codex: codex) }
                     // Turned off and on meanwhile: what was read is stale, so ask afresh.
-                    else { self.reading = false; self.lastClaude = nil; self.lastKimi = nil; self.refresh() }
+                    else { self.reading = false; self.lastClaude = nil; self.lastKimi = nil; self.lastAgy = nil; self.refresh() }
                 }
             }
         }
     }
 
-    private func take(claude: Usage?, claudeProblem: UsageProblem?, askedClaude: Bool, kimi: Usage?, askedKimi: Bool, codex: Usage?) {
+    private func take(claude: Usage?, claudeProblem: UsageProblem?, askedClaude: Bool, kimi: Usage?, askedKimi: Bool, agy: Usage?, askedAgy: Bool, codex: Usage?) {
         reading = false
         guard Extra.aiLimits.isOn else { return }
         if askedClaude && problem[.claude] != claudeProblem { problem[.claude] = claudeProblem }
@@ -512,6 +565,11 @@ enum KimiUsage {
         // A failed question leaves a dash, not figures that may be long out of date.
         if askedClaude { next[.claude] = claude }
         if askedKimi { next[.kimi] = kimi }
+        if askedAgy {
+            next[.agy] = agy
+            let trouble: UsageProblem? = agy == nil && AgyUsage.tool != nil ? .agySilent : nil
+            if problem[.agy] != trouble { problem[.agy] = trouble }
+        }
         next[.codex] = codex
         next = next.mapValues { Usage(session: $0.session?.now(), long: $0.long?.now(), monthly: $0.monthly) }
         for (service, now) in next {
@@ -624,16 +682,24 @@ struct UsageCard: View {
     }
 }
 
-// The services side by side; three need to stand closer to fit a column.
+// The services side by side; three need to stand closer to fit a column, and four go two by two.
 struct UsageRow: View {
     @ObservedObject private var limits = AILimits.shared
     let ink: Color
     var services = AIService.allCases.filter(\.isAvailable)
+    private var rows: [[AIService]] {
+        guard services.count > 3 else { return [services] }
+        return stride(from: 0, to: services.count, by: 2).map { Array(services[$0..<min($0 + 2, services.count)]) }
+    }
     var body: some View {
-        let crowded = services.count > 2
-        HStack(alignment: .top, spacing: crowded ? 12 : 28) {
-            ForEach(services) { UsageCard(service: $0, usage: limits.usage[$0], ink: ink, width: crowded ? 100 : 106, problem: limits.problem[$0]) }
-            if services.isEmpty { Text("No Claude Code, Codex or Kimi Code on this Mac").font(.system(size: 10)).foregroundStyle(muted) }
+        let crowded = services.count == 3
+        VStack(spacing: 8) {
+            ForEach(rows, id: \.self) { row in
+                HStack(alignment: .top, spacing: crowded ? 12 : 28) {
+                    ForEach(row) { UsageCard(service: $0, usage: limits.usage[$0], ink: ink, width: crowded ? 100 : 106, problem: limits.problem[$0]) }
+                    if services.isEmpty { Text("No Claude Code, Codex, Kimi Code or agy on this Mac").font(.system(size: 10)).foregroundStyle(muted) }
+                }
+            }
         }
         .frame(maxWidth: .infinity)
     }
