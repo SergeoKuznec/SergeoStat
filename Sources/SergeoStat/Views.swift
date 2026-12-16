@@ -284,7 +284,7 @@ struct CompactView: View {
 
     private var font: NSFont { .monospacedSystemFont(ofSize: points, weight: .medium) }
     // The room between two readings, half of it, and the margins at the ends.
-    private var gap: CGFloat { 8 }
+    private var gap: CGFloat { notchWidth > 0 && !tight ? 12 : 8 }
     private var half: CGFloat { gap / 2 }
     private var earPadding: CGFloat { tight ? 5 : 9 }
     private var pillPadding: CGFloat { tight ? 8 : 12 }
@@ -308,16 +308,24 @@ struct CompactView: View {
     private var gpuText: String { "GPU \(percent(sample.gpu))" }
     private var ramUsage: String { usedOfTotal(sample.used, sample.total) }
     private var ramText: String { "RAM \(ramUsage)" }
-    // Minimum widths keep the widget from jittering as the digits change. Beside a notch a compact bar sets its
-    // figures by two digits, and the room for a third is left over next to the notch (`leftSpare`, `rightSpare`):
-    // the bar keeps one width whatever the figures are, open or closed.
-    private var full: String { tight && notchWidth > 0 ? "99" : "100" }
+    // Minimum widths keep the widget from jittering as the digits change. Figures are set by two digits: a third
+    // widens the bar while it is there. A compact bar beside a notch keeps room for it next to the notch
+    // (`leftSpare`, `rightSpare`) and so keeps one width whatever the figures are; without one it has room for three.
+    private var full: String { notchWidth == 0 && tight ? "100" : "99" }
     private func spare(_ width: CGFloat, _ widest: String) -> CGFloat { max(0, textWidth(widest) - width) }
     private var leftSpare: CGFloat { tight && notchWidth > 0 ? spare(cpuWidth, "CPU 100%") + spare(gpuWidth, "GPU 100%") : 0 }
     private var rightSpare: CGFloat { tight && notchWidth > 0 && powerText != nil ? spare(powerWidth, "100 W") : 0 }
     private var cpuWidth: CGFloat { max(textWidth(cpuText), textWidth("CPU \(full)%")) }
     private var gpuWidth: CGFloat { max(textWidth(gpuText), textWidth("GPU \(full)%")) }
-    private var ramWidth: CGFloat { max(textWidth(ramText), textWidth("RAM \(usedOfTotal(sample.total, sample.total))")) }
+    private var ramWidth: CGFloat { max(textWidth(ramText), textWidth("RAM \(usedOfTotal(sample.total, sample.total))")) - unitTuck }
+    // The space before the unit is a full character in this font: drawn in, so the unit stays with its figures.
+    private var unitTuck: CGFloat { (points / 3).rounded(.down) }
+    private var ramLabel: Text {
+        guard let space = ramText.lastIndex(of: " ") else { return Text(ramText) }
+        return Text(ramText[..<space]) + Text(" ").kerning(-unitTuck) + Text(ramText[ramText.index(after: space)...])
+    }
+    // The temperature stands close after GPU: the room kept for GPU's digits goes behind it.
+    private var temperaturePull: CGFloat { tight ? 0 : 4 - gap - (gpuWidth - textWidth(gpuText)) }
     // Absent when the option is off or the Mac reports no power figure.
     private var powerText: String? { showPower ? sample.powerUse.map { watts($0) } : nil }
     private var powerWidth: CGFloat { max(textWidth(powerText ?? ""), textWidth("\(full) W")) }
@@ -543,11 +551,11 @@ struct CompactView: View {
     @ViewBuilder private func view(of block: Block) -> some View {
         switch block {
         case .rings: ringRow
-        case .cpu: Text(cpuText).frame(width: cpuWidth, alignment: tight ? .trailing : .center)
-        case .gpu: Text(gpuText).frame(width: gpuWidth, alignment: tight ? .leading : .center)
+        case .cpu: Text(cpuText).frame(width: cpuWidth, alignment: .trailing)
+        case .gpu: Text(gpuText).frame(width: gpuWidth, alignment: .leading)
         case .temperature: if let temperatureText { temperatureView(temperatureText) }
-        case .ram: Text(ramText).frame(width: ramWidth, alignment: tight ? .trailing : .center)
-        case .power: if let powerText { Text(powerText).frame(width: powerWidth, alignment: tight ? .leading : .center) }
+        case .ram: ramLabel.frame(width: ramWidth, alignment: .trailing)
+        case .power: if let powerText { Text(powerText).frame(width: powerWidth, alignment: .leading) }
         case .network: if let networkText { faint(networkText, networkWidth) }
         case .disk: if let diskText { faint(diskText, diskWidth) }
         case .timer: if let timerText { Text(timerText).frame(width: timerWidth) }
@@ -557,10 +565,15 @@ struct CompactView: View {
         case .folder: folderSign
         }
     }
-    // A line parts text readings that stand together on one side; the rings and the signs part themselves.
+    // A dot, on a compact bar a line, parts text readings that stand together on one side; the rings and the signs
+    // part themselves. The temperature belongs to GPU: only a compact bar parts them.
     private func parted(_ block: Block) -> Bool {
-        guard [.gpu, .temperature, .ram, .power].contains(block) else { return false }
+        guard [.gpu, .ram, .power].contains(block) || tight && block == .temperature else { return false }
         return [leftBlocks, rightBlocks].contains { side in side.firstIndex(of: block).map { $0 > 0 && side[$0 - 1] != .rings } ?? false }
+    }
+    // The temperature drawn closer to GPU leaves more room before RAM: the dot keeps to the middle of it.
+    private var ramDotPull: CGFloat {
+        temperatureText != nil && [.gpu, .temperature].allSatisfy { leftBlocks.contains($0) == leftBlocks.contains(.ram) } ? temperaturePull / 2 : 0
     }
     // Every reading placed by hand, so that it can travel under the notch from one side to the other.
     private var movingRow: some View {
@@ -569,20 +582,23 @@ struct CompactView: View {
             ForEach(blocks, id: \.self) { block in
                 view(of: block)
                     .frame(width: width(of: block))
-                    .overlay(alignment: .leading) { if parted(block) { divider.offset(x: -half) } }
-                    .offset(x: place.leftEar + (place.x[block] ?? 0))
+                    .overlay(alignment: .leading) { if parted(block) { divider.offset(x: -half + (block == .ram ? ramDotPull : 0)) } }
+                    .offset(x: place.leftEar + (place.x[block] ?? 0) + (block == .temperature && leftBlocks.contains(.gpu) == leftBlocks.contains(.temperature) ? temperaturePull : 0))
             }
         }
         .frame(width: place.leftEar + notchWidth + place.rightEar, alignment: .leading)
     }
 
-    // A pale upright line in the middle of the gap before a reading; drawn over it, so it takes no room of its own.
-    private var divider: some View {
-        Rectangle().fill(Color.primary.opacity(tight ? 0.2 : 0)).frame(width: 1, height: points).offset(x: -0.5)
+    // A very pale dot, on a compact bar an upright line, in the middle of the gap before a reading; drawn over it,
+    // so it takes no room of its own.
+    @ViewBuilder private var divider: some View {
+        if tight { Rectangle().fill(Color.primary.opacity(0.2)).frame(width: 1, height: points).offset(x: -0.5) }
+        else { Circle().fill(Color.primary.opacity(0.28)).frame(width: 2, height: 2).offset(x: -1) }
     }
     // Between readings on a screen without a notch.
     @ViewBuilder private var between: some View {
-        if tight { Rectangle().fill(Color.primary.opacity(0.2)).frame(width: 1, height: points) } else { Text("·").foregroundStyle(muted) }
+        if tight { Rectangle().fill(Color.primary.opacity(0.2)).frame(width: 1, height: points) }
+        else { Circle().fill(Color.primary.opacity(0.28)).frame(width: 2, height: 2).padding(.horizontal, -2) }
     }
 
     private func offenderText(_ process: ProcessSample) -> some View {
@@ -597,16 +613,16 @@ struct CompactView: View {
                 HStack(spacing: half) {
                     if hasFolder && !folderOnRight { folderSign.padding(.trailing, half) }
                     if !rings.isEmpty { ringRow.padding(.trailing, half) }
-                    Text(cpuText).frame(width: cpuWidth, alignment: tight ? .trailing : .center)
-                    Text(gpuText).frame(width: gpuWidth, alignment: tight ? .leading : .center).padding(.leading, half).overlay(alignment: .leading) { divider }
-                    if let temperatureText { temperatureView(temperatureText).padding(.leading, half).overlay(alignment: .leading) { divider } }
+                    Text(cpuText).frame(width: cpuWidth, alignment: .trailing)
+                    Text(gpuText).frame(width: gpuWidth, alignment: .leading).padding(.leading, half).overlay(alignment: .leading) { divider }
+                    if let temperatureText { temperatureView(temperatureText).padding(.leading, half).overlay(alignment: .leading) { if tight { divider } }.offset(x: temperaturePull) }
                 }
                 .padding(.leading, leftMargin + (tight ? earPadding : 0))
                 .frame(width: leftEar, alignment: tight ? .leading : .center)
                 Color.clear.frame(width: notchWidth)
                 HStack(spacing: half) {
-                    Text(ramText).frame(width: ramWidth, alignment: tight ? .trailing : .center)
-                    if let powerText { Text(powerText).frame(width: powerWidth, alignment: tight ? .leading : .center).padding(.leading, half).overlay(alignment: .leading) { divider } }
+                    ramLabel.frame(width: ramWidth, alignment: .trailing)
+                    if let powerText { Text(powerText).frame(width: powerWidth, alignment: .leading).padding(.leading, half).overlay(alignment: .leading) { divider } }
                     tail.padding(.leading, half)
                     if let offender { offenderText(offender) }
                     if folderOnRight { folderSign.padding(.leading, half) }
@@ -616,18 +632,26 @@ struct CompactView: View {
             } else {
                 if hasFolder { folderSign.padding(.leading, folderMargin) }
                 if !rings.isEmpty { ringRow }
-                Text(cpuText).frame(width: cpuWidth)
+                Text(cpuText).frame(width: cpuWidth, alignment: tight ? .center : .trailing)
                 between
                 // The temperature belongs to the chip's readings: next to GPU, as on a notched screen.
-                HStack(spacing: 2) {
-                    Text(gpuText).frame(width: gpuWidth)
-                    if let temperatureText { temperatureView(temperatureText) }
+                if tight {
+                    HStack(spacing: 2) {
+                        Text(gpuText).frame(width: gpuWidth)
+                        if let temperatureText { temperatureView(temperatureText) }
+                    }
+                } else {
+                    // Close together as one: what GPU's figure leaves free goes behind the temperature.
+                    HStack(spacing: 4) {
+                        Text(gpuText)
+                        if let temperatureText { temperatureView(temperatureText) }
+                    }.frame(width: gpuWidth + (temperatureText == nil ? 0 : 4 + temperatureWidth), alignment: .leading)
                 }
                 between
-                Text(ramText).frame(width: ramWidth)
+                ramLabel.frame(width: ramWidth, alignment: tight ? .center : .trailing)
                 if let powerText {
                     between
-                    Text(powerText).frame(width: powerWidth)
+                    Text(powerText).frame(width: powerWidth, alignment: tight ? .center : .leading)
                 }
                 // A thin line keeps the extras apart from the main readings.
                 if tailWidth > 0 { Rectangle().fill(Color.primary.opacity(0.22)).frame(width: 1, height: points - 1) }
