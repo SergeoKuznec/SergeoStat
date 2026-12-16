@@ -246,6 +246,8 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
 
     // The sign at the end of a bar that stepped aside: back to its usual place for a few seconds, then aside again.
     private var uncovering = false
+    // The readings are on their way back to the right side of a bar that keeps still.
+    private var returning = false
     private var uncoverUntil: TimeInterval = 0
     private var uncoverTimer: Timer?
     private var asideFrame = NSRect.zero
@@ -258,6 +260,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         fold()
         asideFrame = compactRest
         uncovering = true
+        returning = false
         uncoverUntil = ProcessInfo.processInfo.systemUptime + CompactView.secondsAway
         watchUncover(every: 0.05)
         updateCompact()
@@ -281,6 +284,8 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         uncoverTimer?.invalidate()
         uncoverTimer = nil
         uncovering = false
+        returning = !movesWithMenus && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            && compactRoot.map { ($0.split ?? 0) > $0.usualSplit } == true
     }
 
     private var mouseIsWhereBarStood: Bool {
@@ -635,6 +640,8 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         glideFrames?.invalidate()
         glideFrames = nil
         glideFrom = nil
+        // Back where it came from: from the next turn of the loop the bar is as it was.
+        if returning { returning = false; DispatchQueue.main.async { [weak self] in self?.updateCompact() } }
     }
 
     private func updateCompact() {
@@ -667,10 +674,12 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         if notchWidth > 0 && (movesWithMenus || clears) {
             // Set before the room is measured: the sign has its place on the bar.
             root.uncoverSign = clears
-            let split = clears && uncovering ? root.clearingSplit(room: headerCenter - notchWidth / 2 - screen.frame.minX)
-                : movesWithMenus ? split(for: root) : root.usualSplit
-            root.split = split
-            root.uncoverSign = clears || split < root.usualSplit
+            // A bar that keeps still is split only for the trip and the way back: otherwise it stays as it was,
+            // even on both sides of the notch.
+            if clears && uncovering { root.split = root.clearingSplit(room: headerCenter - notchWidth / 2 - screen.frame.minX) }
+            else if movesWithMenus { root.split = split(for: root) }
+            else if returning { root.split = root.usualSplit }
+            root.uncoverSign = clears || root.split.map { $0 < root.usualSplit } == true
         }
         if notchWidth == 0 { root.uncoverSign = clearOfMenus != nil && movesWithMenus }
         if uncovering { root.secondsBack = max(0, uncoverUntil - ProcessInfo.processInfo.systemUptime) }
@@ -1143,9 +1152,12 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     func close() {
         tuckFrames?.invalidate()
         tuckFrames = nil
+        // Nothing is to be drawn again once closed.
+        returning = false
         endGlide()
         endSlide()
         endUncover()
+        returning = false
         endDrop(clearing: true)
         closeProbe(at: true)
         if probe.isVisible { endProbe() }

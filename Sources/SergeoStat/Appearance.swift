@@ -132,11 +132,11 @@ enum BarTextSize: String, CaseIterable {
 }
 
 // A sign at the end of the bar on a notched screen: a click takes all readings left of the notch for a few
-// seconds, to reach the menu bar icons under the right side. Off until chosen.
+// seconds, to reach the menu bar icons under the right side. On unless turned off.
 enum ClearArrow {
     private static let key = "clearArrow"
     static var isOn: Bool {
-        get { UserDefaults.standard.bool(forKey: key) }
+        get { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: key) }
     }
 }
