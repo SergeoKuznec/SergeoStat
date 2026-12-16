@@ -735,7 +735,9 @@ struct ExpandedView: View {
         gpuList
         hint
         separator
-        networkDisk
+        network
+        separator
+        diskSpace
         separator
         loadUptime
         power
@@ -752,7 +754,7 @@ struct ExpandedView: View {
                 columnSeparator
                 column { cpuChart;cpuList;separator;levelled { cores;loadUptime };separator;power;if showAILimits { separator;aiLimits };if showBusiest { separator;busiest } }
                 columnSeparator
-                column { gpuChart;gpuList;separator;levelled { networkDisk };if showDevices { separator;devices } }
+                column { gpuChart;gpuList;separator;levelled { network };separator;diskSpace;if showDevices { separator;devices } }
             }.fixedSize(horizontal:false,vertical:true)
             HStack(spacing:12) { hint;Spacer();Text("History · 2 minutes").font(.system(size:9)).foregroundStyle(muted);version;controls }
         }
@@ -799,7 +801,8 @@ struct ExpandedView: View {
         }
     }
     private var hint:some View { Text("Process CPU: 100% = one core · GPU: share of time per interval · click a row for Activity Monitor, × to close").font(.system(size:9)).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true) }
-    private var networkDisk:some View { VStack(alignment:.leading,spacing:9) { HStack { detail("Network ↓ / ↑","\(rate(sample.received)) / \(rate(sample.sent))");Spacer();detail("Disk · free / total","\(bytes(sample.diskFree)) / \(bytes(sample.diskTotal))") };SpeedTestRow(ink:ink);ProbeRow(ink:ink);TimerRow() } }
+    private var network:some View { VStack(alignment:.leading,spacing:9) { detail("Network ↓ / ↑","\(rate(sample.received)) / \(rate(sample.sent))");SpeedTestRow(ink:ink);ProbeRow(ink:ink);TimerRow() } }
+    private var diskSpace:some View { VStack(alignment:.leading,spacing:5) { label("DISK");HStack { Text("Free / total");Spacer();Text("\(bytes(sample.diskFree)) / \(bytes(sample.diskTotal))").monospacedDigit() }.font(.system(size:11)).foregroundStyle(ink) } }
     private var loadUptime:some View { HStack { detail("Load average",sample.load.map { String(format:"%.2f",$0) }.joined(separator:" · "));Spacer();if let value=sample.temperature { detail("Chip temp · CPU + GPU","\(Int(value.rounded()))°C");Spacer() };detail("Uptime",uptime(sample.uptime)) } }
     private var power:some View { HStack { if let battery=sample.battery { detail(sample.power=="AC power" ? "Battery · AC power":"Battery","\(battery)%") } else { Text("Power: no battery").font(.system(size:10)).foregroundStyle(muted) };if let input=sample.powerIn { Spacer();detail("From charger",watts(input)+(sample.adapterWatts.map { " of \($0) W" } ?? "")) };if let use=sample.powerUse { Spacer();detail("Mac uses",watts(use)) };Spacer();Text(sample.date,style:.time).font(.system(size:10,design:.monospaced)).foregroundStyle(muted) } }
     // Which copy is running, quietly at the foot of the panel. Nothing when run outside the app bundle.
