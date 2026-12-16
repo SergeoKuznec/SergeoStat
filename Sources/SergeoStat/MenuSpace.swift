@@ -17,6 +17,7 @@ enum DynamicBar {
     private(set) var menus: [ClosedRange<CGFloat>] = []
     var onChange: () -> Void = {}
     private var reading = false
+    private var owner: pid_t?
     private let queue = DispatchQueue(label: "SergeoStat.menus", qos: .utility)
 
     static var isAllowed: Bool { AXIsProcessTrusted() }
@@ -44,8 +45,22 @@ enum DynamicBar {
         guard DynamicBar.isOn, Self.isAllowed else { return publish([]) }
         // Our own dialogs have no menus: what was read before them stays.
         guard !reading, let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() else { return }
-        reading = true
         let pid = app.processIdentifier
+        // Only one screen's bar moves (the built-in one, else the main monitor). While you work on another screen,
+        // what was read for this one stays: macOS keeps showing that screen its own menu, not the one in front.
+        let screens = NSScreen.screens
+        if screens.count > 1, let screen = screens.first(where: { CGDisplayIsBuiltin($0.displayID) != 0 }) ?? screens.first {
+            let windows = TimerChip.windows()
+            if !Self.isWorking(on: screen.frame, pid: pid, windows: windows, mouse: NSEvent.mouseLocation) {
+                // The app whose menus these are has left that screen: they are not there any more.
+                if let owner, !windows.contains(where: { $0.pid == owner && Self.stands($0.frame, on: screen.frame) }) {
+                    self.owner = nil
+                    publish([])
+                }
+                return
+            }
+        }
+        reading = true
         queue.async {
             let items = Self.read(pid)
             DispatchQueue.main.async {
@@ -54,10 +69,20 @@ enum DynamicBar {
                     // Another app came forward during the reading: these are not its menus.
                     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return self.refresh() }
                     // Nothing read (a busy app, a full screen one): better the last answer than a jump.
-                    if DynamicBar.isOn && !items.isEmpty { self.publish(Self.spans(items)) }
+                    if DynamicBar.isOn && !items.isEmpty { self.owner = pid; self.publish(Self.spans(items)) }
                 }
             }
         }
+    }
+
+    nonisolated static func stands(_ window: NSRect, on screen: NSRect) -> Bool {
+        screen.contains(NSPoint(x: window.midX, y: window.midY))
+    }
+
+    // The front window of the app in front says which screen you work on; an app without a window, the cursor.
+    nonisolated static func isWorking(on screen: NSRect, pid: pid_t, windows: [TimerChip.Seen], mouse: NSPoint) -> Bool {
+        if let front = windows.first(where: { $0.pid == pid }) { return stands(front.frame, on: screen) }
+        return screen.contains(mouse)
     }
 
     private func publish(_ spans: [ClosedRange<CGFloat>]) {

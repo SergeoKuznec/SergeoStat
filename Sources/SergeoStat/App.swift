@@ -1164,7 +1164,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     }
 }
 
-private extension NSScreen {
+extension NSScreen {
     var displayID: CGDirectDisplayID { (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0 }
 }
 
