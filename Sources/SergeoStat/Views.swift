@@ -255,6 +255,8 @@ struct CompactView: View {
     var tight = false
     // Around a notch, how many of the readings, in their order, stand left of it; nil: the fixed arrangement.
     var split: Int?
+    // With a split: the right ear, sign and all, is at least this wide.
+    var rightReach: CGFloat?
     // 5 hour limits as rings between the folder sign and CPU; nil in a ring means no figure.
     var rings: [(service: AIService, used: Double?, back: Comeback?)] = []
     // A bar that has stepped aside ends in a sign: a click brings it back for a moment, to reach the icons under it.
@@ -451,6 +453,7 @@ struct CompactView: View {
     // At rest: each side held against its outer end, spare room next to the notch.
     var settled: Placement {
         var place = Placement(leftEar: ear(of: leftBlocks), rightEar: ear(of: rightBlocks), x: [:], sign: hasSign ? signSpace : 0)
+        if let rightReach { place.rightEar = max(place.rightEar, rightReach - place.sign) }
         var x = earPadding - place.leftEar
         for block in leftBlocks { place.x[block] = x; x += width(of: block) + gap }
         x = notchWidth + place.rightEar - earPadding - (rightBlocks.contains(.folder) ? folderMargin : 0)
@@ -477,14 +480,23 @@ struct CompactView: View {
     }
     // As the fixed arrangement has it: everything before RAM is on the left.
     var usualSplit: Int { blocks.firstIndex(of: .ram) ?? 0 }
-    // As many readings left of the notch as the screen has room for there, `room` points from its edge to the notch.
-    func clearingSplit(room: CGFloat) -> Int {
+    // The bar moved out of the way of the icons. `room` points lie between the screen's edge and the notch;
+    // `clear`, where known, between the notch and the leftmost icon. Then no more readings go left than it takes,
+    // and the bar ends just short of that icon; otherwise as many go as there is room for.
+    func cleared(room: CGFloat, clear: CGFloat?) -> CompactView {
         var candidate = self
-        for split in stride(from: blocks.count, to: usualSplit, by: -1) {
+        let fitting = (usualSplit...blocks.count).filter { split in
             candidate.split = split
-            if candidate.leftEar + candidate.flare <= room { return split }
+            return candidate.leftEar + candidate.flare <= room
         }
-        return usualSplit
+        let free = fitting.first { split in
+            guard let clear else { return false }
+            candidate.split = split
+            return candidate.rightEar + candidate.flare <= clear
+        }
+        candidate.split = free ?? fitting.last ?? usualSplit
+        if let clear, free != nil, candidate.split != usualSplit { candidate.rightReach = clear - candidate.flare }
+        return candidate
     }
     // Whether a reading shown in both arrangements stands on another side of the notch.
     func changesSides(from old: CompactView) -> Bool {

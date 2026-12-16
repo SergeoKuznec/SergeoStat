@@ -254,6 +254,8 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
 
     func uncover() {
         guard NSApp.modalWindow == nil else { return }
+        // What was last seen serves at once; should the icons have changed, the bar follows.
+        IconSpace.shared.refresh()
         // A click on the countdown starts it over.
         if uncovering { uncoverUntil = ProcessInfo.processInfo.systemUptime + CompactView.secondsAway; watchUncover(every: 0.05); return updateCompact() }
         pinned = false
@@ -671,12 +673,17 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         }
         // The arrow takes the readings off the right side; the dynamic bar's own sign brings them back to it.
         let clears = ClearArrow.isOn && notchWidth > 0
+        if clears { IconSpace.shared.refresh(olderThan: 30) }
         if notchWidth > 0 && (movesWithMenus || clears) {
             // Set before the room is measured: the sign has its place on the bar.
             root.uncoverSign = clears
             // A bar that keeps still is split only for the trip and the way back: otherwise it stays as it was,
             // even on both sides of the notch.
-            if clears && uncovering { root.split = root.clearingSplit(room: headerCenter - notchWidth / 2 - screen.frame.minX) }
+            if clears && uncovering {
+                let edge = headerCenter + notchWidth / 2
+                root = root.cleared(room: headerCenter - notchWidth / 2 - screen.frame.minX,
+                                    clear: IconSpace.shared.reach.map { screen.frame.maxX - $0 - 6 - edge })
+            }
             else if movesWithMenus { root.split = split(for: root) }
             else if returning { root.split = root.usualSplit }
             root.uncoverSign = clears || root.split.map { $0 < root.usualSplit } == true
@@ -1294,6 +1301,7 @@ extension NSScreen {
             target?.showDrop(text, service: service, used: limit.used, sound: .limits)
         }
         AILimits.shared.apply()
+        IconSpace.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
         MenuSpace.shared.onChange = { [weak self] in self?.widgets.forEach { $0.refresh() } }
         // Another app, another menu. Asked again a moment later: some apps build their menu after coming forward.
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didActivateApplicationNotification) {
