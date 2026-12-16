@@ -626,7 +626,7 @@ enum AgyUsage {
 
 // The logo inside a ring that fills as the 5 hour limit is used; a full circle means it is used up.
 // Over the last tenth the filled part reddens with every percent, to a deep wine red when nothing is left;
-// then the logo is struck through as well, until the limit comes back.
+// then a blue ring runs back over it until the limit returns.
 struct UsageRing: View {
     let service: AIService
     let used: Double?
@@ -634,7 +634,7 @@ struct UsageRing: View {
     // Of a used up limit: a second ring runs the other way over the red one and closes when the limit is back.
     var back: Comeback? = nil
     @Environment(\.colorScheme) private var scheme
-    private static let waiting = Color(.sRGB, red: 0.1, green: 0.75, blue: 0.68)
+    private static let waiting = Color(.sRGB, red: 0.16, green: 0.55, blue: 1)
 
     private var arc: Color {
         guard let used, used > 90 else { return Color.primary.opacity(0.85) }
@@ -663,8 +663,6 @@ struct UsageRing: View {
                 }
             }
             logo.frame(width: size * 0.54, height: size * 0.54).opacity(used == nil ? 0.35 : 0.85)
-            // From corner to corner of the ring, top left to bottom right, as on a "no entry" sign.
-            if let used, used.rounded() >= 100 { Capsule().fill(arc).frame(width: size - line, height: line * 1.2).rotationEffect(.degrees(45)) }
         }
         .padding(line / 2)
         .frame(width: size, height: size)
