@@ -477,6 +477,15 @@ struct CompactView: View {
     }
     // As the fixed arrangement has it: everything before RAM is on the left.
     var usualSplit: Int { blocks.firstIndex(of: .ram) ?? 0 }
+    // As many readings left of the notch as the screen has room for there, `room` points from its edge to the notch.
+    func clearingSplit(room: CGFloat) -> Int {
+        var candidate = self
+        for split in stride(from: blocks.count, to: usualSplit, by: -1) {
+            candidate.split = split
+            if candidate.leftEar + candidate.flare <= room { return split }
+        }
+        return usualSplit
+    }
     // Whether a reading shown in both arrangements stands on another side of the notch.
     func changesSides(from old: CompactView) -> Bool {
         blocks.contains { old.blocks.contains($0) && old.leftBlocks.contains($0) != leftBlocks.contains($0) }

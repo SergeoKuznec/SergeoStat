@@ -662,10 +662,15 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
                 AILimits.shared.usage[service].map { (service: service, used: $0.isSpent ? 100 : $0.session?.used, back: $0.comeback()) }
             }
         }
-        if notchWidth > 0 && movesWithMenus {
-            let split = split(for: root)
+        // The arrow takes the readings off the right side; the dynamic bar's own sign brings them back to it.
+        let clears = ClearArrow.isOn && notchWidth > 0
+        if notchWidth > 0 && (movesWithMenus || clears) {
+            // Set before the room is measured: the sign has its place on the bar.
+            root.uncoverSign = clears
+            let split = clears && uncovering ? root.clearingSplit(room: headerCenter - notchWidth / 2 - screen.frame.minX)
+                : movesWithMenus ? split(for: root) : root.usualSplit
             root.split = split
-            root.uncoverSign = split < root.usualSplit
+            root.uncoverSign = clears || split < root.usualSplit
         }
         if notchWidth == 0 { root.uncoverSign = clearOfMenus != nil && movesWithMenus }
         if uncovering { root.secondsBack = max(0, uncoverUntil - ProcessInfo.processInfo.systemUptime) }
@@ -1631,6 +1636,7 @@ extension NSScreen {
                                          ("Fitted bar", FittedBar.isOn, #selector(toggleFitted), "Beside the notch, each side is only as wide as what it shows"),
                                          ("Compact bar", CompactBar.isOn, #selector(toggleCompact), "Readings closer together, with pale lines between them"),
                                          ("Dynamic bar", DynamicBar.isOn, #selector(toggleDynamic), "The bar moves aside to stay off the menus. Needs Accessibility permission"),
+                                         ("Arrow to reach covered icons", ClearArrow.isOn, #selector(toggleArrow), "Beside the notch: a click on the arrow at the end of the bar moves it left for a few seconds"),
                                          ("Bar only on this screen", MainScreenOnly.isOn, #selector(toggleMainOnly), "No bar on other monitors")] {
             let item=NSMenuItem(title:title,action:action,keyEquivalent:"");item.target=self;item.state=on ? .on:.off;item.toolTip=tip;mainMenu.addItem(item) }
         if DynamicBar.isOn && !MenuSpace.isAllowed {
@@ -1797,6 +1803,7 @@ extension NSScreen {
     @objc func selectBarColor(_ item:NSMenuItem) { if let color=(item.representedObject as? String).flatMap(BarColor.init) { BarColor.current=color;widgets.forEach { $0.refresh() } } }
     @objc func selectTextSize(_ item:NSMenuItem) { if let size=(item.representedObject as? String).flatMap(BarTextSize.init) { BarTextSize.current=size;widgets.forEach { $0.refresh() } } }
     @objc func toggleFitted() { FittedBar.isOn.toggle();widgets.forEach { $0.refresh() } }
+    @objc func toggleArrow() { ClearArrow.isOn.toggle();widgets.forEach { $0.refresh() } }
     @objc func toggleCompact() { CompactBar.isOn.toggle();widgets.forEach { $0.refresh() } }
     @objc func toggleDynamic() {
         DynamicBar.isOn.toggle()

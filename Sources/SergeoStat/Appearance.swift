@@ -131,6 +131,16 @@ enum BarTextSize: String, CaseIterable {
     var points: CGFloat { self == .small ? 10 : self == .large ? 13 : 11 }
 }
 
+// A sign at the end of the bar on a notched screen: a click takes all readings left of the notch for a few
+// seconds, to reach the menu bar icons under the right side. Off until chosen.
+enum ClearArrow {
+    private static let key = "clearArrow"
+    static var isOn: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+}
+
 // Colour of the readings. Yellow, orange, red and pink are left out: warnings use that range.
 enum TextColor: String, CaseIterable {
     case white, gray, green, mint, cyan, blue, lavender

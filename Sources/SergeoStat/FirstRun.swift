@@ -19,7 +19,7 @@ enum FirstRun {
     // Anything an earlier version may have stored: the choices, and what it noted by itself.
     private static let traces = ["barStyle", "barColor", "textColor", "barTextSize", "panelLayout", "hoverDelay", "noAlerts", "showPower", "showOffender",
                                  "showTemperature", "showNetwork", "showDisk", "showDiskElsewhere", "showDevices", "showBusiest", "showAILimits", "showAILimitsInBar",
-                                 "mainScreenBlack", "mainScreenOnly", "fittedBar", "compactBar", "dynamicBar", "folders", "barFolder",
+                                 "mainScreenBlack", "mainScreenOnly", "fittedBar", "compactBar", "dynamicBar", "clearArrow", "folders", "barFolder",
                                  "autoUpdateCheck", "autoUpdateInstall", "updateAnnounced", "speedTest"]
 
     // The update check leaves these folders behind, also on a Mac where nothing was ever chosen. Neither is there
