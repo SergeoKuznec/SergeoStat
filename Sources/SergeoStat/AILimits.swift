@@ -624,51 +624,78 @@ enum AgyUsage {
 
 // MARK: - Views
 
-// The logo inside a ring that fills as the 5 hour limit is used; a full circle means it is used up.
-// Over the last tenth the filled part reddens with every percent, to a deep wine red when nothing is left;
-// then a blue ring runs back over it until the limit returns.
+// The logo inside a ring of what is left of the 5 hour limit: a full green circle when nothing is used. A grey
+// stripe runs with the clock and eats it; over the last tenth the rest turns orange. Used up, the logo fades and
+// green comes back against the clock, the circle closing when the limit returns. An arrowhead on the end of the
+// moving stripe shows which way it goes.
 struct UsageRing: View {
     let service: AIService
     let used: Double?
     var size: CGFloat = 28
-    // Of a used up limit: a second ring runs the other way over the red one and closes when the limit is back.
+    // Of a used up limit: how long until it is back.
     var back: Comeback? = nil
-    @Environment(\.colorScheme) private var scheme
-    private static let waiting = Color(.sRGB, red: 0.16, green: 0.55, blue: 1)
 
-    private var arc: Color {
-        guard let used, used > 90 else { return Color.primary.opacity(0.85) }
-        let step = min(1, (used - 90) / 10)
-        // From the colour of the text to red over the first half, from red to wine red over the second.
-        let ink: (Double, Double, Double) = scheme == .dark ? (0.9, 0.9, 0.9) : (0.2, 0.2, 0.2)
-        let red = (0.95, 0.23, 0.19), wine = (0.67, 0.04, 0.16)
-        let from = step < 0.5 ? ink : red, to = step < 0.5 ? red : wine
-        let part = step < 0.5 ? step * 2 : step * 2 - 1
-        return Color(.sRGB, red: from.0 + (to.0 - from.0) * part, green: from.1 + (to.1 - from.1) * part, blue: from.2 + (to.2 - from.2) * part)
-    }
+    private static let green = Color(.sRGB, red: 0.2, green: 0.78, blue: 0.35)
+    private static let orange = Color(.sRGB, red: 1, green: 0.69, blue: 0.13)
+    private static let grey = Color(.sRGB, red: 0.49, green: 0.49, blue: 0.53)
+
+    private var spent: Bool { (used?.rounded() ?? 0) >= 100 }
+    private var line: CGFloat { max(1.5, size * 0.095) }
+    private var head: CGFloat { line * 2.3 }
+    // The ring stands in from the edge by half the arrowhead, which is wider than the stripe.
+    private var radius: CGFloat { (size - head) / 2 }
 
     var body: some View {
-        let line = max(1.5, size * 0.08)
         ZStack {
-            Circle().stroke(Color.primary.opacity(0.15), lineWidth: line)
-            Circle().trim(from: 0, to: CGFloat((used ?? 0) / 100))
-                .stroke(arc, style: StrokeStyle(lineWidth: line, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            if let back {
-                TimelineView(.periodic(from: .now, by: 30)) { time in
-                    Circle().trim(from: 0, to: CGFloat(back.passed(time.date)))
-                        .stroke(Self.waiting, style: StrokeStyle(lineWidth: line, lineCap: .round))
-                        // Mirrored after the turn to the top: from twelve o'clock against the clock.
-                        .rotationEffect(.degrees(-90)).scaleEffect(x: -1, y: 1)
+            if let used, !spent {
+                // What is left, drawn only where the grey has not been: under it the colour would show as a rim.
+                // The grey never quite closes: what is left stays in sight until it is all gone.
+                let part = used >= 1 ? min(used / 100, 0.93) : 0
+                Circle().trim(from: CGFloat(bodyEnd(part)), to: 1).stroke(used >= 90 ? Self.orange : Self.green, style: StrokeStyle(lineWidth: line, lineCap: .butt))
+                    .rotationEffect(.degrees(-90)).padding(head / 2)
+                if part > 0 { stripe(part, Self.grey, way: 1) }
+            } else {
+                circle(used == nil ? Color.primary.opacity(0.15) : Self.grey.opacity(0.4))
+            }
+            if spent {
+                if let back {
+                    TimelineView(.periodic(from: .now, by: 30)) { time in
+                        stripe(back.passed(time.date), Self.green, way: -1)
+                    }
                 }
             }
-            logo.frame(width: size * 0.54, height: size * 0.54).opacity(used == nil ? 0.35 : 0.85)
+            logo.frame(width: size * 0.5, height: size * 0.5).opacity(used == nil || spent ? 0.35 : 0.9)
         }
-        .padding(line / 2)
         .frame(width: size, height: size)
         .accessibilityElement()
         .accessibilityLabel(back.map { "\(service.title) limit used up, back in \($0.left())" }
             ?? "\(service.title) 5 hour limit \(used.map { "\(Int($0.rounded()))% used" } ?? "unknown")")
+    }
+    private func circle(_ colour: Color) -> some View { Circle().stroke(colour, lineWidth: line).padding(head / 2) }
+    // Where the stripe itself stops, short of `part` by what the arrowhead takes.
+    private func bodyEnd(_ part: Double) -> Double { max(0, part - Double(head * 0.6 / radius) / (2 * .pi)) }
+    // `part` of the circle from twelve o'clock, with the clock (`way` 1) or against it (-1); the tip of the
+    // arrowhead stands exactly at its end.
+    private func stripe(_ part: Double, _ colour: Color, way: CGFloat) -> some View {
+        let turn = 2 * Double.pi
+        let angle = part * turn - Double(head * 0.9 * 0.75 / radius)
+        return ZStack {
+            Circle().trim(from: 0, to: CGFloat(bodyEnd(part))).stroke(colour, style: StrokeStyle(lineWidth: line, lineCap: .butt))
+                .rotationEffect(.degrees(-90)).scaleEffect(x: way, y: 1).padding(head / 2)
+            Path { path in
+                let end = CGPoint(x: size / 2 + way * radius * CGFloat(sin(angle)), y: size / 2 - radius * CGFloat(cos(angle)))
+                let ahead = CGVector(dx: way * CGFloat(cos(angle)), dy: CGFloat(sin(angle)))
+                let long = head * 0.9
+                func point(_ along: CGFloat, _ aside: CGFloat) -> CGPoint {
+                    CGPoint(x: end.x + ahead.dx * along - ahead.dy * aside, y: end.y + ahead.dy * along + ahead.dx * aside)
+                }
+                path.move(to: point(long * 0.75, 0))
+                path.addLine(to: point(-long * 0.25, head / 2))
+                path.addLine(to: point(-long * 0.25, -head / 2))
+                path.closeSubpath()
+            }
+            .fill(colour)
+        }
     }
     @ViewBuilder private var logo: some View {
         if let mark = service.mark {
