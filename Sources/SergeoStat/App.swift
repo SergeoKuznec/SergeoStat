@@ -1959,6 +1959,7 @@ extension NSScreen {
         if demo.running { Demo.recoverAfterCrash() }
         chip.hide()
         ClaudeUsage.running.cancel()
+        CodexUsage.running.cancel()
         KimiUsage.running.cancel()
         AgyUsage.running.cancel()
         KeepAwake.shared.set(.off)

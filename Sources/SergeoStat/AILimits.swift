@@ -275,8 +275,94 @@ enum ClaudeUsage {
 enum CodexUsage {
     static var sessions: URL { URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".codex/sessions") }
 
+    static var tool: String? {
+        ["\(NSHomeDirectory())/.local/bin/codex", "/opt/homebrew/bin/codex", "/usr/local/bin/codex", "/Applications/Codex.app/Contents/Resources/codex",
+         "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    static let running = RunningTool()
+    // Ended after this long, should SergeoStat be gone before it could stop it.
+    static let life = 30
+
+    // The account's limits as they are now, asked of Codex's own server, started for this one question: no model
+    // is called. What the records on this Mac say is as old as the last use of Codex here, and knows nothing of
+    // use elsewhere.
+    static func ask() -> Usage? {
+        guard let tool else { return nil }
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        task.arguments = ["-e", "alarm shift; exec { $ARGV[0] } @ARGV", String(life), tool, "app-server"]
+        task.environment = toolEnvironment(tool)
+        task.currentDirectoryURL = FileManager.default.temporaryDirectory
+        let input = Pipe(), output = Pipe()
+        task.standardInput = input
+        task.standardOutput = output
+        task.standardError = FileHandle.nullDevice
+        // A tool that ends at once must not take SergeoStat with it when written to.
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        let exited = DispatchSemaphore(value: 0)
+        task.terminationHandler = { _ in exited.signal() }
+        guard (try? task.run()) != nil else { return nil }
+        running.mark(task.processIdentifier)
+        defer {
+            try? input.fileHandleForWriting.close()
+            task.terminate()
+            if exited.wait(timeout: .now() + 2) == .timedOut {
+                kill(task.processIdentifier, SIGKILL)
+                _ = exited.wait(timeout: .now() + 1)
+            }
+            running.mark(0)
+            try? output.fileHandleForReading.close()
+        }
+        func send(_ line: String) -> Bool { (try? input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))) != nil }
+        guard send(#"{"method":"initialize","id":0,"params":{"clientInfo":{"name":"sergeostat","title":"SergeoStat","version":"1"}}}"#) else { return nil }
+        let deadline = Date().addingTimeInterval(20)
+        var text = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        let descriptor = output.fileHandleForReading.fileDescriptor
+        while Date() < deadline, text.count < 1_048_576 {
+            var request = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&request, 1, 200)
+            if ready < 0 && errno != EINTR { return nil }
+            if ready <= 0 { continue }
+            let count = Darwin.read(descriptor, &buffer, buffer.count)
+            if count < 0 && errno == EINTR { continue }
+            guard count > 0 else { return nil }
+            text.append(buffer, count: count)
+            while let end = text.firstIndex(of: 0x0A) {
+                let line = Data(text[text.startIndex..<end])
+                text = Data(text[text.index(after: end)...])
+                guard let id = (try? JSONSerialization.jsonObject(with: line) as? [String: Any])?["id"] as? Int else { continue }
+                if id == 1 { return answer(line) }
+                if id == 0, !(send(#"{"method":"initialized"}"#) && send(#"{"method":"account/rateLimits/read","id":1}"#)) { return nil }
+            }
+        }
+        return nil
+    }
+
+    // Of the several limits an account may have, the one named for Codex.
+    static func answer(_ line: Data) -> Usage? {
+        guard let result = (try? JSONSerialization.jsonObject(with: line) as? [String: Any])?["result"] as? [String: Any],
+              let limits = (result["rateLimitsByLimitId"] as? [String: Any])?["codex"] as? [String: Any] ?? result["rateLimits"] as? [String: Any],
+              (limits["limitId"] as? String ?? "codex") == "codex" else { return nil }
+        func limit(_ key: String) -> Limit? {
+            guard let window = limits[key] as? [String: Any], let used = (window["usedPercent"] as? NSNumber)?.doubleValue else { return nil }
+            let resets = (window["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
+            return Limit(used: min(100, max(0, used)), resets: resets)
+        }
+        let usage = Usage(session: limit("primary"), long: limit("secondary"))
+        return usage.session == nil && usage.long == nil ? nil : usage
+    }
+
+    // Of the last answer and the latest record, the newer: Codex used here since the question knows better.
+    static func newer(_ asked: (at: Date, usage: Usage)?, _ record: (at: Date, usage: Usage)?) -> Usage? {
+        guard let asked else { return record?.usage }
+        return record.map { $0.at > asked.at } == true ? record?.usage : asked.usage
+    }
+
     // The latest record among the most recently written sessions.
-    static func read(from root: URL = sessions) -> Usage? {
+    static func read(from root: URL = sessions) -> (at: Date, usage: Usage)? {
         let files = FileManager.default
         func newest(_ folder: URL) -> [URL] {
             ((try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
@@ -302,7 +388,9 @@ enum CodexUsage {
         for file in picked {
             if let record = latest(in: file), best.map({ record.time > $0.time }) != false { best = record }
         }
-        return best?.usage
+        let precise = ISO8601DateFormatter()
+        precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return best.map { (precise.date(from: $0.time) ?? ISO8601DateFormatter().date(from: $0.time) ?? .distantPast, $0.usage) }
     }
 
     // zstd's own tool, if this Mac has one: not bundled with SergeoStat, so a compressed session is read
@@ -507,7 +595,8 @@ enum AgyUsage {
 
 // MARK: - Keeping them current
 
-// Reads only while the extra is on: Codex's file every minute, Claude's tool every five, as it starts a program,
+// Reads only while the extra is on: Codex's records every minute and Codex itself every five, Claude's tool every
+// five, as it starts a program,
 // Kimi's every ten, as its server takes about 400 MB for the two seconds it runs, and Agy's every ten as well
 // (about 200 MB for two seconds).
 @MainActor final class AILimits: ObservableObject {
@@ -530,6 +619,9 @@ enum AgyUsage {
     private var told: [String: Double] = [:]
     private var timer: Timer?
     private var lastClaude: Date?
+    private var lastCodex: Date?
+    // What Codex last said when asked, and when.
+    private var codexAsked: (at: Date, usage: Usage)?
     private var lastKimi: Date?
     private var lastAgy: Date?
     private var reading = false
@@ -543,6 +635,8 @@ enum AgyUsage {
             timer?.invalidate()
             timer = nil
             lastClaude = nil
+            lastCodex = nil
+            codexAsked = nil
             lastKimi = nil
             lastAgy = nil
             turn += 1
@@ -565,21 +659,30 @@ enum AgyUsage {
         let begun = turn
         let askClaude = lastClaude.map { Date().timeIntervalSince($0) >= 290 } != false
         if askClaude { lastClaude = Date() }
+        let askCodex = lastCodex.map { Date().timeIntervalSince($0) >= 290 } != false
+        if askCodex { lastCodex = Date() }
         let askKimi = lastKimi.map { Date().timeIntervalSince($0) >= 590 } != false
         if askKimi { lastKimi = Date() }
         let askAgy = lastAgy.map { Date().timeIntervalSince($0) >= 590 } != false
         if askAgy { lastAgy = Date() }
         queue.async { [weak self] in
-            let codex = CodexUsage.read()
+            let record = CodexUsage.read()
+            let asked = askCodex ? CodexUsage.ask().map { (at: Date(), usage: $0) } : nil
             let (claude, claudeProblem) = askClaude ? ClaudeUsage.read() : (nil, nil)
             let kimi = askKimi ? KimiUsage.read() : nil
             let agy = askAgy ? AgyUsage.read() : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    if self.turn == begun { self.take(claude: claude, claudeProblem: claudeProblem, askedClaude: askClaude, kimi: kimi, askedKimi: askKimi, agy: agy, askedAgy: askAgy, codex: codex) }
+                    if self.turn == begun {
+                        // One failed question must not bring back older figures: the last answer stands for half an
+                        // hour, unless the records have something newer.
+                        if let asked { self.codexAsked = asked }
+                        else if self.codexAsked.map({ Date().timeIntervalSince($0.at) > 1800 }) == true { self.codexAsked = nil }
+                        self.take(claude: claude, claudeProblem: claudeProblem, askedClaude: askClaude, kimi: kimi, askedKimi: askKimi, agy: agy, askedAgy: askAgy, codex: CodexUsage.newer(self.codexAsked, record))
+                    }
                     // Turned off and on meanwhile: what was read is stale, so ask afresh.
-                    else { self.reading = false; self.lastClaude = nil; self.lastKimi = nil; self.lastAgy = nil; self.refresh() }
+                    else { self.reading = false; self.lastClaude = nil; self.lastCodex = nil; self.lastKimi = nil; self.lastAgy = nil; self.refresh() }
                 }
             }
         }
