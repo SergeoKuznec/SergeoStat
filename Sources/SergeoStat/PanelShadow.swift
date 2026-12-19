@@ -60,6 +60,7 @@ import AppKit
     // Fades in over the panel's own opening; a zero duration shows it at once.
     func show(duration: TimeInterval) {
         window.alphaValue = duration > 0 ? 0 : 1
+        window.rejoinAllDesktops()
         window.orderFrontRegardless()
         guard duration > 0 else { return }
         NSAnimationContext.runAnimationGroup { context in

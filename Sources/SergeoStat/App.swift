@@ -3,6 +3,20 @@ import SwiftUI
 import Combine
 import ServiceManagement
 
+extension NSWindow {
+    // Told again, before a window is shown, that it belongs to every desktop. A window that has been hidden for a
+    // while can lose that on the window server's side, while AppKit still believes it has it: it then opens on one
+    // desktop only, not on the full screen one in front. Setting the same value again does nothing, so it is
+    // taken off first.
+    func rejoinAllDesktops() {
+        // A window already to be seen here has nothing to rejoin, and one with the keyboard is left in peace.
+        guard !(isVisible && isOnActiveSpace) else { return }
+        let wanted = collectionBehavior
+        collectionBehavior = []
+        collectionBehavior = wanted
+    }
+}
+
 // The one panel that takes the keyboard: it holds the address field of the ping and trace bubble.
 final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -124,6 +138,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         expanded.contentView = body
         monitor.$sample.sink { [weak self] _ in DispatchQueue.main.async { self?.refresh() } }.store(in: &subscriptions)
         refresh()
+        compact.rejoinAllDesktops()
         compact.orderFrontRegardless()
     }
 
@@ -345,6 +360,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         // Under the end of the bar, kept on the screen.
         let x = min(compactRest.maxX - 46, screen.frame.maxX - dropSize.width - 6)
         drop.setFrame(NSRect(x: x.rounded(), y: compactRest.minY - dropSize.height + DropView.lift, width: dropSize.width, height: dropSize.height), display: false)
+        drop.rejoinAllDesktops()
         drop.orderFrontRegardless()
         if let sound { Sounds.play(sound) }
         if dropFrames == nil { dropFrames = repeatingTimer(1.0 / 60) { $0.dropFrame() } }
@@ -414,7 +430,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
 
     func showProbe() {
         guard !tucked else { return }
-        if probeIsOpen { probe.makeKeyAndOrderFront(nil); return }
+        if probeIsOpen { probe.rejoinAllDesktops(); probe.makeKeyAndOrderFront(nil); return }
         closeTimer()
         retractDrop()
         probeRetract = nil
@@ -429,12 +445,14 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         let size = NSSize(width: ProbeView.width, height: ProbeView.windowHeight(bubble: growth.height))
         let x = min(compactRest.maxX - 46, screen.frame.maxX - size.width - 6)
         probe.setFrame(NSRect(x: x.rounded(), y: compactRest.minY - size.height + DropView.lift, width: size.width, height: size.height), display: false)
+        probe.rejoinAllDesktops()
         probe.makeKeyAndOrderFront(nil)
         probeSub = NetProbe.shared.$rows.sink { [weak self] rows in self?.fitProbe(rows.count) }
         // A panel that does not activate the app may still not get the keys; then the app steps forward.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let self, self.probeIsOpen, !self.probe.isKeyWindow else { return }
             NSApp.activate(ignoringOtherApps: true)
+            self.probe.rejoinAllDesktops()
             self.probe.makeKeyAndOrderFront(nil)
         }
         if probeFrames == nil { probeFrames = repeatingTimer(1.0 / 60) { $0.probeFrame() } }
@@ -548,7 +566,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
 
     func showTimer() {
         guard !tucked else { return }
-        if timerIsOpen { timerPanel.makeKeyAndOrderFront(nil); return }
+        if timerIsOpen { timerPanel.rejoinAllDesktops(); timerPanel.makeKeyAndOrderFront(nil); return }
         retractDrop()
         closeProbe()
         timerRetract = nil
@@ -559,10 +577,12 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         if let host = timerPanel.contentView as? FirstMouseHostingView<TimerBubbleView> { host.rootView = view }
         else { timerPanel.contentView = FirstMouseHostingView(rootView: view) }
         placeTimer()
+        timerPanel.rejoinAllDesktops()
         timerPanel.makeKeyAndOrderFront(nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let self, self.timerIsOpen, !self.timerPanel.isKeyWindow else { return }
             NSApp.activate(ignoringOtherApps: true)
+            self.timerPanel.rejoinAllDesktops()
             self.timerPanel.makeKeyAndOrderFront(nil)
         }
         runTimerFrames()
@@ -787,6 +807,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
             closeTimer(at: true)
             endBurst()
         } else {
+            compact.rejoinAllDesktops()
             compact.orderFrontRegardless()
         }
         let target: CGFloat = value ? 1 : 0
@@ -1053,7 +1074,8 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     // A click on the bar opens at once, without waiting out the hover; it does not keep the panel open, that is
     // what the pin in the panel is for. On a pinned panel it lets go of the pin.
     func clickBar() {
-        guard NSApp.modalWindow == nil else { return }
+        // Not while the bar is on its way out: the panel would be left without it.
+        guard NSApp.modalWindow == nil, !tucked else { return }
         if pinned { togglePin(); return }
         releaseHold()
         hoverWork?.cancel()
@@ -1128,6 +1150,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
             updateExpanded()
             // Glass starts invisible, so no frame of it shows before the fade.
             expanded.alphaValue = barColor.blurs(opacity: barOpacity) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 1
+            expanded.rejoinAllDesktops()
             expanded.orderFrontRegardless()
             shadow.show(duration: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Self.unrollDuration)
             unroll()

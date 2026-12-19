@@ -64,6 +64,7 @@ import AppKit
         } else {
             panel.alphaValue = 1
         }
+        panel.rejoinAllDesktops()
         panel.orderFrontRegardless()
         if panel.frame != target { fly(to: target) }
         freeCount = 0
