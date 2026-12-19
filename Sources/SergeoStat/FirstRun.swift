@@ -18,7 +18,7 @@ enum FirstRun {
 
     // Anything an earlier version may have stored: the choices, and what it noted by itself.
     private static let traces = ["barStyle", "barColor", "textColor", "barTextSize", "panelLayout", "hoverDelay", "noAlerts", "showPower", "showOffender",
-                                 "showTemperature", "showNetwork", "showDisk", "showDiskElsewhere", "showDevices", "showBusiest", "showAILimits", "showAILimitsInBar", "ringColors",
+                                 "showTemperature", "showNetwork", "showDisk", "showDiskElsewhere", "showDevices", "showBusiest", "showAILimits", "showAILimitsInBar", "ringColors", "aiHidden",
                                  "mainScreenBlack", "mainScreenOnly", "fittedBar", "compactBar", "dynamicBar", "clearArrow", "folders", "barFolder",
                                  "autoUpdateCheck", "autoUpdateInstall", "updateAnnounced", "speedTest"]
 

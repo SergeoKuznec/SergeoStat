@@ -400,6 +400,12 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         dropHost?.rootView = dropView(left: left)
     }
 
+    // An unticked service takes its bubbles with it, the one on show and those waiting.
+    func forgetDrops(of service: AIService) {
+        dropQueue.removeAll { $0.service == service }
+        if dropService == service { retractDrop() }
+    }
+
     private func endDrop(clearing: Bool = false) {
         dropFrames?.invalidate()
         dropFrames = nil
@@ -687,7 +693,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         root.uncover = { [weak self] in self?.uncover() }
         if Extra.aiLimits.isOn && Extra.aiLimitsInBar.isOnBar(builtIn: builtIn) {
             // Only services with figures: an empty ring would be a permanent blank on a Mac without that tool.
-            root.rings = AIService.allCases.compactMap { service in
+            root.rings = AIService.allCases.filter(\.isShown).compactMap { service in
                 AILimits.shared.usage[service].map { (service: service, used: $0.isSpent ? 100 : $0.session?.used, back: $0.comeback()) }
             }
         }
@@ -1784,6 +1790,20 @@ extension NSScreen {
             entry.representedObject = extra.rawValue
             limitsMenu.addItem(entry)
         }
+        // Which of those on this Mac are shown.
+        let available = AIService.allCases.filter(\.isAvailable)
+        if !available.isEmpty {
+            limitsMenu.addItem(.separator())
+            for service in available {
+                let entry = NSMenuItem(title: service.title, action: #selector(toggleService(_:)), keyEquivalent: "")
+                entry.target = self
+                entry.state = service.isShown ? .on : .off
+                entry.representedObject = service.rawValue
+                entry.toolTip = "Unticked: not on the bar, not in the panel, and not asked"
+                limitsMenu.addItem(entry)
+            }
+            limitsMenu.addItem(.separator())
+        }
         limitsMenu.addItem(colorMenu("Ring color", RingColors.allCases.map { ($0.title, $0.rawValue, $0.swatch) }, RingColors.current.rawValue, #selector(selectRingColors(_:))))
         limitsMenu.addItem(.separator())
         let alarms = NSMenuItem(title: "Turn off alarms", action: #selector(toggleAIAlarms), keyEquivalent: "")
@@ -1961,6 +1981,12 @@ extension NSScreen {
     }
     @objc func selectRingColors(_ item: NSMenuItem) { if let colors = (item.representedObject as? String).flatMap(RingColors.init) { RingColors.current = colors; widgets.forEach { $0.refresh() } } }
     @objc func toggleAIAlarms() { AILimits.alarmsOff.toggle() }
+    @objc func toggleService(_ item: NSMenuItem) {
+        guard let service = (item.representedObject as? String).flatMap(AIService.init) else { return }
+        AILimits.shared.choose(service, shown: !service.isShown)
+        if !service.isShown { widgets.forEach { $0.forgetDrops(of: service) } }
+        widgets.forEach { $0.refresh() }
+    }
     @objc func toggleDemo() { demo.toggle() }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func updateNow() { if let available { later(0) { $0.offer(available, asked: true) } } else { checkForUpdates(asked: true) } }

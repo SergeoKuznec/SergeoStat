@@ -106,8 +106,10 @@ import AppKit
         // The bubbles.
         lead?.showDrop("↓ 312 Mbps   ↑ 45 Mbps")
         guard await pause(7.2) else { return }
-        lead?.showDrop("Codex 5h 96% · back 14:30", service: .codex, used: 96)
-        guard await pause(7.2) else { return }
+        if AIService.codex.isShown {
+            lead?.showDrop("Codex 5h 96% · back 14:30", service: .codex, used: 96)
+            guard await pause(7.2) else { return }
+        }
         lead?.showDrop("Safari · 87% CPU")
         guard await pause(7.2) else { return }
         NetProbe.shared.target = "1.1.1.1"

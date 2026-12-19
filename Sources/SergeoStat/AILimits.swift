@@ -79,6 +79,17 @@ enum AIService: String, CaseIterable, Identifiable {
         case .agy: return AgyUsage.tool != nil
         }
     }
+    // Services unticked in the menu are neither shown nor asked. The hidden ones are remembered, so that a service
+    // added later starts out shown.
+    static let hiddenKey = "aiHidden"
+    var isShown: Bool {
+        get { !(UserDefaults.standard.stringArray(forKey: Self.hiddenKey) ?? []).contains(rawValue) }
+        nonmutating set {
+            var hidden = Set(UserDefaults.standard.stringArray(forKey: Self.hiddenKey) ?? [])
+            if newValue { hidden.remove(rawValue) } else { hidden.insert(rawValue) }
+            UserDefaults.standard.set(hidden.sorted(), forKey: Self.hiddenKey)
+        }
+    }
     // Shown when the tool is here but has nothing to say. One common reason is that this Mac was never
     // signed in to it, which SergeoStat cannot do on your behalf.
     var signInHint: String {
@@ -625,6 +636,8 @@ enum AgyUsage {
     private var lastKimi: Date?
     private var lastAgy: Date?
     private var reading = false
+    // A service was ticked while a reading was under way: it is asked as soon as that one is in.
+    private var again = false
     // Counts the times the extra was turned off, so that a reading begun before is not taken afterwards.
     private var turn = 0
     private let queue = DispatchQueue(label: "io.github.sergeokuznec.sergeostat.ailimits", qos: .utility)
@@ -653,33 +666,57 @@ enum AgyUsage {
         refresh()
     }
 
+    // A service ticked or unticked: what is hidden goes at once, what came back is asked at once.
+    func choose(_ service: AIService, shown: Bool) {
+        service.isShown = shown
+        if !shown {
+            for index in 0...1 { told["\(service.rawValue)-\(index)"] = nil }
+            usage[service] = nil
+            problem[service] = nil
+            if service == .codex { codexAsked = nil }
+        } else {
+            switch service {
+            case .claude: lastClaude = nil
+            case .codex: lastCodex = nil
+            case .kimi: lastKimi = nil
+            case .agy: lastAgy = nil
+            }
+            if reading { again = true } else { refresh() }
+        }
+        onChange?()
+    }
+
     func refresh() {
         guard Extra.aiLimits.isOn, !reading, CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return }
         reading = true
+        again = false
         let begun = turn
-        let askClaude = lastClaude.map { Date().timeIntervalSince($0) >= 290 } != false
+        let readRecords = AIService.codex.isShown
+        let askClaude = AIService.claude.isShown && lastClaude.map { Date().timeIntervalSince($0) >= 290 } != false
         if askClaude { lastClaude = Date() }
-        let askCodex = lastCodex.map { Date().timeIntervalSince($0) >= 290 } != false
+        let askCodex = AIService.codex.isShown && lastCodex.map { Date().timeIntervalSince($0) >= 290 } != false
         if askCodex { lastCodex = Date() }
-        let askKimi = lastKimi.map { Date().timeIntervalSince($0) >= 590 } != false
+        let askKimi = AIService.kimi.isShown && lastKimi.map { Date().timeIntervalSince($0) >= 590 } != false
         if askKimi { lastKimi = Date() }
-        let askAgy = lastAgy.map { Date().timeIntervalSince($0) >= 590 } != false
+        let askAgy = AIService.agy.isShown && lastAgy.map { Date().timeIntervalSince($0) >= 590 } != false
         if askAgy { lastAgy = Date() }
         queue.async { [weak self] in
-            let record = CodexUsage.read()
-            let asked = askCodex ? CodexUsage.ask().map { (at: Date(), usage: $0) } : nil
-            let (claude, claudeProblem) = askClaude ? ClaudeUsage.read() : (nil, nil)
-            let kimi = askKimi ? KimiUsage.read() : nil
-            let agy = askAgy ? AgyUsage.read() : nil
+            // The questions take a while: one unticked in the meantime is not asked any more.
+            let record = readRecords && AIService.codex.isShown ? CodexUsage.read() : nil
+            let asked = askCodex && AIService.codex.isShown ? CodexUsage.ask().map { (at: Date(), usage: $0) } : nil
+            let (claude, claudeProblem) = askClaude && AIService.claude.isShown ? ClaudeUsage.read() : (nil, nil)
+            let kimi = askKimi && AIService.kimi.isShown ? KimiUsage.read() : nil
+            let agy = askAgy && AIService.agy.isShown ? AgyUsage.read() : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     if self.turn == begun {
                         // One failed question must not bring back older figures: the last answer stands for half an
                         // hour, unless the records have something newer.
-                        if let asked { self.codexAsked = asked }
+                        if let asked, AIService.codex.isShown { self.codexAsked = asked }
                         else if self.codexAsked.map({ Date().timeIntervalSince($0.at) > 1800 }) == true { self.codexAsked = nil }
                         self.take(claude: claude, claudeProblem: claudeProblem, askedClaude: askClaude, kimi: kimi, askedKimi: askKimi, agy: agy, askedAgy: askAgy, codex: CodexUsage.newer(self.codexAsked, record))
+                        if self.again { self.refresh() }
                     }
                     // Turned off and on meanwhile: what was read is stale, so ask afresh.
                     else { self.reading = false; self.lastClaude = nil; self.lastCodex = nil; self.lastKimi = nil; self.lastAgy = nil; self.refresh() }
@@ -702,6 +739,8 @@ enum AgyUsage {
             if problem[.agy] != trouble { problem[.agy] = trouble }
         }
         next[.codex] = codex
+        // Also one unticked while it was being asked.
+        for service in AIService.allCases where !service.isShown { next[service] = nil; problem[service] = nil }
         next = next.mapValues { Usage(session: $0.session?.now(), long: $0.long?.now(), monthly: $0.monthly) }
         for (service, now) in next {
             for (index, limit) in [now.session, now.long].enumerated() {
@@ -893,7 +932,7 @@ struct UsageCard: View {
 struct UsageRow: View {
     @ObservedObject private var limits = AILimits.shared
     let ink: Color
-    var services = AIService.allCases.filter(\.isAvailable)
+    var services = AIService.allCases.filter { $0.isAvailable && $0.isShown }
     private var rows: [[AIService]] {
         guard services.count > 3 else { return [services] }
         return stride(from: 0, to: services.count, by: 2).map { Array(services[$0..<min($0 + 2, services.count)]) }
@@ -904,7 +943,7 @@ struct UsageRow: View {
             ForEach(rows, id: \.self) { row in
                 HStack(alignment: .top, spacing: crowded ? 12 : 28) {
                     ForEach(row) { UsageCard(service: $0, usage: limits.usage[$0], ink: ink, width: crowded ? 100 : 106, problem: limits.problem[$0]) }
-                    if services.isEmpty { Text("No Claude Code, Codex, Kimi Code or agy on this Mac").font(.system(size: 10)).foregroundStyle(muted) }
+                    if services.isEmpty { Text(AIService.allCases.contains(where: \.isAvailable) ? "All switched off in the menu" : "No Claude Code, Codex, Kimi Code or agy on this Mac").font(.system(size: 10)).foregroundStyle(muted) }
                 }
             }
         }
