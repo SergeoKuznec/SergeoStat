@@ -155,27 +155,16 @@ import AppKit
 
 // How far each piece of a bubble is out, 0...1 (the last may go a little past one): the small circle, the bigger one,
 // then the bubble itself.
+// How tall the ping and trace bubble is now.
 @MainActor final class BubbleGrowth: ObservableObject {
-    @Published var small: CGFloat = 0
-    @Published var large: CGFloat = 0
-    @Published var bubble: CGFloat = 0
-    // The height of the bubble itself: it grows with the answer.
-    @Published var height: CGFloat = ProbeView.bubbleHeight(rows: 0, limit: 1000)
-    // The width of the bubble, for the timer's: full, or the small one beside the open panel.
-    @Published var width: CGFloat = 300
-    var all: (CGFloat, CGFloat, CGFloat) {
-        get { (small, large, bubble) }
-        set { small = newValue.0; large = newValue.1; bubble = newValue.2 }
-    }
+    @Published var height: CGFloat = 176
 }
 
-// The bubble with the tools: an address field, Ping and Trace, a cross, and the answer as it arrives.
 struct ProbeView: View {
     static let bubbleWidth: CGFloat = 420
-    static let width = DropView.bubbleLeft + bubbleWidth
+    static let width = bubbleWidth
     // The field, the heading and the foot take 122 points; each line of the answer 18. Never above `limit`.
     static func bubbleHeight(rows: Int, limit: CGFloat) -> CGFloat { min(limit, max(176, 122 + CGFloat(rows) * 18)) }
-    static func windowHeight(bubble: CGFloat) -> CGFloat { DropView.lift + DropView.bubbleTop + bubble + 4 }
     @ObservedObject private var probe = NetProbe.shared
     @ObservedObject var growth: BubbleGrowth
     let barColor: BarColor
@@ -191,21 +180,8 @@ struct ProbeView: View {
     private var fill: Color { barColor.color(opacity: max(opacity, 0.92)) }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            circle(7, from: CGPoint(x: 4, y: -4), via: CGPoint(x: 16, y: -5), to: CGPoint(x: 14, y: 8), growth.small)
-            circle(13, from: CGPoint(x: 8, y: -2), via: CGPoint(x: 30, y: -4), to: CGPoint(x: 27, y: 16), growth.large)
-            let at = DropView.arc(CGPoint(x: 24, y: 8), CGPoint(x: 38, y: 8), CGPoint(x: DropView.bubbleLeft, y: DropView.bubbleTop), min(1, growth.bubble))
-            bubble.scaleEffect(max(0.001, growth.bubble), anchor: .topLeading).opacity(min(1, Double(growth.bubble) * 3))
-                .offset(x: at.x, y: at.y + DropView.lift)
-        }
-        .frame(width: Self.width, height: Self.windowHeight(bubble: growth.height), alignment: .topLeading)
-        .environment(\.colorScheme, barColor.isLight ? .light : .dark)
-    }
-
-    private func circle(_ size: CGFloat, from: CGPoint, via: CGPoint, to: CGPoint, _ t: CGFloat) -> some View {
-        let at = DropView.arc(from, via, to, t)
-        return Circle().fill(fill).frame(width: size, height: size).scaleEffect(max(0.01, t))
-            .offset(x: at.x - size / 2, y: at.y - size / 2 + DropView.lift)
+        bubble.frame(width: Self.width, height: growth.height, alignment: .top)
+            .environment(\.colorScheme, barColor.isLight ? .light : .dark)
     }
 
     private func pill(_ title: String, action: @escaping () -> Void) -> some View {

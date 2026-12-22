@@ -8,6 +8,10 @@ import AppKit
 @MainActor final class TimerChip {
     private let panel = FloatingPanel()
     private let state = ChipState()
+    private let liquid = LiquidDrop()
+    // The bar it drops from and goes back into, with what its corners take off each end.
+    private let bar: @MainActor () -> (NSRect, CGFloat)?
+    private var waiting: DispatchWorkItem?
     private let spot: @MainActor (ChipSide) -> NSRect?
     private let occupied: @MainActor () -> [NSRect]
     private var poll: Timer?
@@ -29,8 +33,9 @@ import AppKit
 
     // `spot` gives the window's frame beside the right end of the bar, beside its left end, and in the corner;
     // `occupied` the frames of the app's own open panels.
-    init(spot: @escaping @MainActor (ChipSide) -> NSRect?, occupied: @escaping @MainActor () -> [NSRect]) {
+    init(spot: @escaping @MainActor (ChipSide) -> NSRect?, occupied: @escaping @MainActor () -> [NSRect], bar: @escaping @MainActor () -> (NSRect, CGFloat)?) {
         self.spot = spot
+        self.bar = bar
         self.occupied = occupied
         panel.styleMask = [.borderless, .nonactivatingPanel]
         panel.backgroundColor = .clear
@@ -47,7 +52,16 @@ import AppKit
     var frame: NSRect { panel.frame }
     var side: ChipSide { state.side }
 
-    // `from`: where it came from, such as the bubble that asked for the minutes.
+    // The bar the bubble stands right under; none when it has gone to another screen meanwhile.
+    private func barAbove() -> (NSRect, CGFloat)? {
+        guard let found = bar(), abs(panel.frame.maxY - found.0.minY) < 2, abs(panel.frame.midX - found.0.midX) < found.0.width else { return nil }
+        return found
+    }
+
+    private var ink: Color { state.barColor.color(opacity: max(state.opacity, 0.92)) }
+
+    // `from`: where it came from, such as the bubble that asked for the minutes. Beside the bar it drops from the
+    // bar once that bubble has gone back; to the corner it flies.
     func show(from: NSRect?) {
         guard !panel.isVisible else { return }
         let view = TimerChipView(state: state, stop: { Countdown.shared.stop() })
@@ -58,7 +72,7 @@ import AppKit
         guard let target = spot(state.side) else { return }
         panel.setFrame(target, display: true)
         lastSet = target
-        if let from, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if let from, state.side == .corner, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             panel.setFrame(NSRect(x: from.midX - target.width / 2, y: from.midY - target.height / 2, width: target.width, height: target.height), display: true)
             panel.alphaValue = 0
         } else {
@@ -67,6 +81,16 @@ import AppKit
         panel.rejoinAllDesktops()
         panel.orderFrontRegardless()
         if panel.frame != target { fly(to: target) }
+        else if state.side != .corner {
+            panel.alphaValue = 0
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.panel.isVisible, let (rect, inset) = self.barAbove() else { self?.panel.alphaValue = 1; return }
+                self.liquid.open(self.panel, card: Self.bubbleRect(self.panel.frame, side: self.state.side), bar: rect, inset: inset,
+                                 radius: TimerChipView.capsuleHeight / 2, ink: self.ink)
+            }
+            waiting = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + (from == nil || LiquidDrop.still ? 0 : LiquidDrop.closeTime), execute: work)
+        }
         freeCount = 0
         poll = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.follow() } }
         poll?.tolerance = 0.1
@@ -197,7 +221,16 @@ import AppKit
         frames?.invalidate()
         frames = nil
         flight = nil
-        panel.orderOut(nil)
+        let unseen = panel.alphaValue == 0
+        waiting?.cancel()
+        waiting = nil
+        if panel.isVisible, state.side != .corner, !unseen, let (rect, inset) = barAbove() {
+            liquid.close(panel, card: Self.bubbleRect(panel.frame, side: state.side), bar: rect, inset: inset,
+                         radius: TimerChipView.capsuleHeight / 2, ink: ink)
+        } else {
+            liquid.cancel()
+            panel.orderOut(nil)
+        }
     }
 
     struct Seen { let id: Int; let pid: Int32; let frame: NSRect }
@@ -276,6 +309,8 @@ import AppKit
     }
 
     private func move(to side: ChipSide) {
+        waiting?.cancel()
+        liquid.cancel()
         state.side = side
         moved = false
         lifted = false

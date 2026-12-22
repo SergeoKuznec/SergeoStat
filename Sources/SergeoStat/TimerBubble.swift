@@ -38,8 +38,7 @@ enum TimerDisplay: String, CaseIterable {
 struct TimerBubbleView: View {
     static let bubbleWidth: CGFloat = 300
     static let bubbleHeight: CGFloat = 176
-    static let width = DropView.bubbleLeft + bubbleWidth
-    @ObservedObject var growth: BubbleGrowth
+    static let width = bubbleWidth
     @ObservedObject private var model = TimerModel.shared
     let barColor: BarColor
     let textColor: TextColor
@@ -53,21 +52,7 @@ struct TimerBubbleView: View {
     private var fill: Color { barColor.color(opacity: max(opacity, 0.92)) }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            circle(7, from: CGPoint(x: 4, y: -4), via: CGPoint(x: 16, y: -5), to: CGPoint(x: 14, y: 8), growth.small)
-            circle(13, from: CGPoint(x: 8, y: -2), via: CGPoint(x: 30, y: -4), to: CGPoint(x: 27, y: 16), growth.large)
-            let at = DropView.arc(CGPoint(x: 24, y: 8), CGPoint(x: 38, y: 8), CGPoint(x: DropView.bubbleLeft, y: DropView.bubbleTop), min(1, growth.bubble))
-            bubble.scaleEffect(max(0.001, growth.bubble), anchor: .topLeading).opacity(min(1, Double(growth.bubble) * 3))
-                .offset(x: at.x, y: at.y + DropView.lift)
-        }
-        .frame(width: Self.width, height: ProbeView.windowHeight(bubble: Self.bubbleHeight), alignment: .topLeading)
-        .environment(\.colorScheme, barColor.isLight ? .light : .dark)
-    }
-
-    private func circle(_ size: CGFloat, from: CGPoint, via: CGPoint, to: CGPoint, _ t: CGFloat) -> some View {
-        let at = DropView.arc(from, via, to, t)
-        return Circle().fill(fill).frame(width: size, height: size).scaleEffect(max(0.01, t))
-            .offset(x: at.x - size / 2, y: at.y - size / 2 + DropView.lift)
+        bubble.environment(\.colorScheme, barColor.isLight ? .light : .dark)
     }
 
     private func pill(_ title: String, width: CGFloat? = nil, action: @escaping () -> Void) -> some View {
@@ -147,8 +132,8 @@ struct TimerBubbleView: View {
     }
 }
 
-// The running timer in "bubble" mode: a bubble with two small circles leading to it from the bar, like a notification,
-// with a light shadow under it. When there is no free place beside the bar the circles go and it rests in a corner.
+// The running timer in "bubble" mode: a small bubble under the end of the bar, with a light shadow under it. When
+// there is no free place beside the bar it rests in a corner.
 enum ChipSide: Int { case right, left, corner }
 @MainActor final class ChipState: ObservableObject { @Published var side = ChipSide.right; @Published var scale: CGFloat = 1
     // The colours of the bar, kept up to date while the bubble stands: it is always the colour of the panel.
@@ -157,13 +142,12 @@ enum ChipSide: Int { case right, left, corner }
 
 struct TimerChipView: View {
     // The window is always this size; the bubble keeps its place in it, so a flight is a plain move.
-    static let capsuleX: CGFloat = 34
-    static let capsuleXLeft: CGFloat = 12
+    static let capsuleX: CGFloat = 12
     static let capsuleWidth: CGFloat = 112
     static let capsuleHeight: CGFloat = 30
-    static var capsuleY: CGFloat { DropView.bubbleTop + DropView.lift }
+    static var capsuleY: CGFloat { LiquidDrop.gap }
     static let size = NSSize(width: capsuleX + capsuleWidth + 12, height: capsuleY + capsuleHeight + 14)
-    static func capsuleLeft(_ side: ChipSide) -> CGFloat { side == .left ? capsuleXLeft : capsuleX }
+    static func capsuleLeft(_ side: ChipSide) -> CGFloat { capsuleX }
 
     @ObservedObject var state: ChipState
     let stop: () -> Void
@@ -172,13 +156,7 @@ struct TimerChipView: View {
     private var fill: Color { state.barColor.color(opacity: max(state.opacity, 0.92)) }
 
     var body: some View {
-        let left = state.side == .left
-        let width = Self.size.width
         ZStack(alignment: .topLeading) {
-            Circle().fill(fill).frame(width: 7, height: 7).offset(x: (left ? width - 14 : 14) - 3.5, y: 8 - 3.5 + DropView.lift)
-                .shadow(color: .black.opacity(0.25), radius: 2.5, y: 1.5).opacity(state.side == .corner ? 0 : 1)
-            Circle().fill(fill).frame(width: 13, height: 13).offset(x: (left ? width - 27 : 27) - 6.5, y: 16 - 6.5 + DropView.lift)
-                .shadow(color: .black.opacity(0.25), radius: 3, y: 2).opacity(state.side == .corner ? 0 : 1)
             TimelineView(.periodic(from: .now, by: 0.5)) { _ in
                 let timer = Countdown.shared
                 let finished = timer.finished != nil
@@ -207,7 +185,6 @@ struct TimerChipView: View {
             .offset(x: Self.capsuleLeft(state.side), y: Self.capsuleY)
         }
         .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
-        .animation(.easeOut(duration: 0.3), value: state.side)
         .environment(\.colorScheme, barColor.isLight ? .light : .dark)
     }
 }

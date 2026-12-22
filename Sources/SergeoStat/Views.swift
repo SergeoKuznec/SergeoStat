@@ -53,108 +53,32 @@ struct FlaredShape: Shape {
         return p
     }
 }
-// The panel as a continuation of the bar: square where they meet. A wider panel starts level with the bar's lower edge;
-// two concave shoulders reach up beside the bar, and the strip between them is left to the bar itself.
+// The panel: a card of its own, a little way under the bar.
 struct PanelShape: Shape {
-    // Width of the bar's body above; nil or as wide as the panel means straight sides.
-    var neck: CGFloat?
-    var radius: CGFloat = 20
-    static let fillet: CGFloat = 16
-    // The wide panel keeps the step out of the bar short.
-    static let wideFillet: CGFloat = 8
-    var fillet = PanelShape.fillet
-    // Open outline for the glass rim: nothing where the panel meets the bar.
-    var rim = false
-    static func shoulder(width: CGFloat, neck: CGFloat?) -> CGFloat { neck.map { max(0, (width - $0) / 2) } ?? 0 }
-    // Height of the shoulders: how far the panel's window reaches up alongside the bar. Whole points, so no seam shows.
-    static func lift(width: CGFloat, neck: CGFloat?, fillet: CGFloat) -> CGFloat {
-        let side = shoulder(width: width, neck: neck)
-        return side > 0.5 ? min(fillet, side).rounded(.down) : 0
-    }
-    func path(in r: CGRect) -> Path {
-        let w = r.maxX, h = r.maxY, side = Self.shoulder(width: w, neck: neck)
-        let f = Self.lift(width: w, neck: neck, fillet: fillet), top = min(Self.fillet, side - f)
-        var p = Path()
-        if side > 0.5 {
-            if rim {
-                p.move(to: CGPoint(x: w - side, y: 0))
-            } else {
-                p.move(to: CGPoint(x: side, y: f))
-                p.addLine(to: CGPoint(x: w - side, y: f))
-                p.addLine(to: CGPoint(x: w - side, y: 0))
-            }
-            p.addQuadCurve(to: CGPoint(x: w - side + f, y: f), control: CGPoint(x: w - side, y: f))
-            p.addLine(to: CGPoint(x: w - top, y: f))
-            p.addQuadCurve(to: CGPoint(x: w, y: f + top), control: CGPoint(x: w, y: f))
-        } else {
-            p.move(to: CGPoint(x: 0, y: 0))
-            if rim { p.move(to: CGPoint(x: w, y: 0)) } else { p.addLine(to: CGPoint(x: w, y: 0)) }
-        }
-        p.addLine(to: CGPoint(x: w, y: h - radius))
-        p.addQuadCurve(to: CGPoint(x: w - radius, y: h), control: CGPoint(x: w, y: h))
-        p.addLine(to: CGPoint(x: radius, y: h))
-        p.addQuadCurve(to: CGPoint(x: 0, y: h - radius), control: CGPoint(x: 0, y: h))
-        if side > 0.5 {
-            p.addLine(to: CGPoint(x: 0, y: f + top))
-            p.addQuadCurve(to: CGPoint(x: top, y: f), control: CGPoint(x: 0, y: f))
-            p.addLine(to: CGPoint(x: side - f, y: f))
-            p.addQuadCurve(to: CGPoint(x: side, y: 0), control: CGPoint(x: side, y: f))
-            if !rim { p.addLine(to: CGPoint(x: side, y: f)) }
-        } else if rim {
-            p.addLine(to: CGPoint(x: 0, y: 0))
-        }
-        if !rim { p.closeSubpath() }
-        return p
-    }
+    static let radius: CGFloat = 20
+    func path(in r: CGRect) -> Path { Path(roundedRect: r, cornerRadius: Self.radius, style: .continuous) }
 }
-// The answer of a speed check or an AI limit, as a thought bubble: two small circles roll out from the end of the
-// bar, to the right and down, then the bubble with the figures and the seconds left before it goes back.
+// The answer of a speed check or an AI limit: a small bubble that drops from the bar with the figures and the seconds
+// left before it goes back.
 struct DropView: View {
     static let bubbleHeight: CGFloat = 40
-    static let bubbleLeft: CGFloat = 34
-    static let bubbleTop: CGFloat = 26
-    // The window reaches up over the end of the bar, so that the circles come out from behind its edge.
-    static let lift: CGFloat = 14
-    static let height: CGFloat = lift + bubbleTop + bubbleHeight + 4
     let text: String
     // For an AI limit: whose it is and how much is used, shown as its ring.
     var service: AIService?
     var used: Double?
     var secondsLeft: Double
     var total: Double
-    // How far each piece is out, 0...1: the small circle, the bigger one, the bubble.
-    var grown: (CGFloat, CGFloat, CGFloat) = (1, 1, 1)
     var barColor = BarColor.black
     var textColor = TextColor.white
     var opacity: Double = 1
-    private var fill: Color { barColor.color(opacity: max(opacity, 0.9)) }
+    var fill: Color { barColor.color(opacity: max(opacity, 0.9)) }
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            dot(7, from: CGPoint(x: 4, y: -4), via: CGPoint(x: 16, y: -5), to: CGPoint(x: 14, y: 8), grown.0)
-            dot(13, from: CGPoint(x: 8, y: -2), via: CGPoint(x: 30, y: -4), to: CGPoint(x: 27, y: 16), grown.1)
-            let at = Self.arc(CGPoint(x: 24, y: 8), CGPoint(x: 38, y: 8), CGPoint(x: Self.bubbleLeft, y: Self.bubbleTop), min(1, grown.2))
-            bubble.scaleEffect(max(0.001, grown.2), anchor: .topLeading).opacity(min(1, Double(grown.2) * 3))
-                .offset(x: at.x, y: at.y + Self.lift)
-        }
-        .frame(width: Self.bubbleLeft + bubbleWidth, height: Self.height, alignment: .topLeading)
-        .environment(\.colorScheme, barColor.isLight ? .light : .dark)
-    }
-    // A circle that rolls along a small arc from behind the bar to its place, growing as it goes.
-    private func dot(_ size: CGFloat, from: CGPoint, via: CGPoint, to: CGPoint, _ t: CGFloat) -> some View {
-        let at = Self.arc(from, via, to, t)
-        return Circle().fill(fill).frame(width: size, height: size).scaleEffect(max(0.01, t))
-            .offset(x: at.x - size / 2, y: at.y - size / 2 + Self.lift)
-    }
-    // Quadratic curve from `a` to `b`, drawn towards `c`.
-    static func arc(_ a: CGPoint, _ c: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint {
-        let u = 1 - t
-        return CGPoint(x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y)
+        content.frame(height: Self.bubbleHeight).padding(.horizontal, 18).background(Capsule().fill(fill))
+            .frame(width: bubbleWidth)
+            .environment(\.colorScheme, barColor.isLight ? .light : .dark)
     }
     var bubbleWidth: CGFloat { content.fittingWidth + 36 }
     private var content: DropContent { DropContent(text: text, service: service, used: used, secondsLeft: secondsLeft, total: total, ink: barColor.ink(textColor)) }
-    private var bubble: some View {
-        content.frame(height: Self.bubbleHeight).padding(.horizontal, 18).background(Capsule().fill(fill))
-    }
 }
 
 struct DropContent: View {
@@ -732,8 +656,6 @@ enum PanelLayout: String, CaseIterable {
 struct ExpandedView: View {
     static let wideWidth: CGFloat = 1100
     static let verticalWidth: CGFloat = 440
-    // Width of the bar body the panel hangs from.
-    var neck: CGFloat? = nil
     var barColor = BarColor.black
     var barOpacity: Double? = nil
     private var opacity: Double { barOpacity ?? barColor.defaultOpacity }
@@ -748,15 +670,12 @@ struct ExpandedView: View {
     private var hasFolders: Bool { folders.contains { !$0.isEmpty } }
     var quit: ((QuitTarget) -> Void)? = nil
     var hold: (UUID, Bool) -> Void = { _, _ in }
-    static func width(neck: CGFloat?, wide: Bool) -> CGFloat { wide ? wideWidth : max(verticalWidth, neck ?? 0) }
-    static func lift(neck: CGFloat?, wide: Bool) -> CGFloat {
-        PanelShape.lift(width: width(neck: neck, wide: wide), neck: neck, fillet: wide ? PanelShape.wideFillet : PanelShape.fillet)
-    }
-    private var width: CGFloat { Self.width(neck: neck, wide: wide) }
+    static func width(wide: Bool) -> CGFloat { wide ? wideWidth : verticalWidth }
+    private var width: CGFloat { Self.width(wide: wide) }
     let sample:Sample;let history:[HistoryPoint];let pinned:Bool;let wide:Bool;let wideFits:Bool;let togglePin:()->Void;let toggleLayout:()->Void
     private let topCPU:[ProcessSample];private let topMemory:[ProcessSample]
-    init(sample:Sample,history:[HistoryPoint],neck:CGFloat?=nil,barColor:BarColor = .black,textColor:TextColor = .white,alerts:Bool=true,pinned:Bool=false,wide:Bool=false,wideFits:Bool=true,togglePin:@escaping ()->Void={},toggleLayout:@escaping ()->Void={}) {
-        self.sample=sample;self.history=history;self.neck=neck;self.barColor=barColor;self.textColor=textColor;self.alerts=alerts;self.pinned=pinned;self.wide=wide;self.wideFits=wideFits;self.togglePin=togglePin;self.toggleLayout=toggleLayout
+    init(sample:Sample,history:[HistoryPoint],barColor:BarColor = .black,textColor:TextColor = .white,alerts:Bool=true,pinned:Bool=false,wide:Bool=false,wideFits:Bool=true,togglePin:@escaping ()->Void={},toggleLayout:@escaping ()->Void={}) {
+        self.sample=sample;self.history=history;self.barColor=barColor;self.textColor=textColor;self.alerts=alerts;self.pinned=pinned;self.wide=wide;self.wideFits=wideFits;self.togglePin=togglePin;self.toggleLayout=toggleLayout
         topCPU=Array(sample.processes.sorted { $0.cpu>$1.cpu }.prefix(5))
         topMemory=Array(sample.processes.sorted { $0.memory>$1.memory }.prefix(5))
     }
@@ -764,13 +683,11 @@ struct ExpandedView: View {
         VStack(alignment:.leading,spacing:13) {
             // No title row in the wide layout: its charts start right under the bar.
             if wide { wideContent } else { header;verticalContent }
-        }.shadow(color:barColor.hasHalo(opacity:opacity) ? barColor.halo:.clear,radius:barColor.hasHalo(opacity:opacity) ? 2:0).padding(.horizontal,20).padding(.bottom,wide ? 14:20).padding(.top,topPadding).frame(width:width).foregroundStyle(ink).background { barColor.color(opacity:opacity);if barColor.hasRim { GlassFinish(outline:AnyShape(outline),rim:AnyShape(PanelShape(neck:neck,fillet:fillet,rim:true)),topGlare:false) } }.clipShape(outline).environment(\.colorScheme,barColor.isLight ? .light:.dark)
+        }.shadow(color:barColor.hasHalo(opacity:opacity) ? barColor.halo:.clear,radius:barColor.hasHalo(opacity:opacity) ? 2:0).padding(.horizontal,20).padding(.bottom,wide ? 14:20).padding(.top,topPadding).frame(width:width).foregroundStyle(ink).background { barColor.color(opacity:opacity);if barColor.hasRim { GlassFinish(outline:AnyShape(outline),rim:AnyShape(outline)) } }.clipShape(outline).environment(\.colorScheme,barColor.isLight ? .light:.dark)
     }
     private var ink:Color { barColor.ink(textColor) }
-    var outline:PanelShape { PanelShape(neck:neck,fillet:fillet) }
-    var lift:CGFloat { PanelShape.lift(width:width,neck:neck,fillet:fillet) }
-    private var fillet:CGFloat { wide ? PanelShape.wideFillet : PanelShape.fillet }
-    private var topPadding:CGFloat { PanelShape.shoulder(width:width,neck:neck) > 0.5 ? fillet + (wide ? 8:14) : (wide ? 10:12) }
+    var outline:PanelShape { PanelShape() }
+    private var topPadding:CGFloat { wide ? 10:12 }
     @ViewBuilder private var verticalContent:some View {
         HStack(spacing:16) { cpuChart;gpuChart;ramChart }
         historyCaption

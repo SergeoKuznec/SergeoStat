@@ -103,6 +103,10 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     private var expandedGlass: GlassView?
     private var outlineMask: CAShapeLayer?
     private let shadow = PanelShadow()
+    private let panelLiquid = LiquidDrop()
+    private let dropLiquid = LiquidDrop()
+    private let probeLiquid = LiquidDrop()
+    private let timerLiquid = LiquidDrop()
     let drop = FloatingPanel()
     let probe = KeyPanel()
     let timerPanel = KeyPanel()
@@ -319,85 +323,85 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     // The answer of a speed check or an AI limit: two small circles roll out from the end of the bar, to the right and
     // down, then a bubble with the figures. It stays five seconds with a ring running down, and goes back the same way.
     private static let dropStay: TimeInterval = 5
-    private static let dropIn: TimeInterval = 0.95
-    private static let dropOut: TimeInterval = 0.7
     private var dropHost: DisplayHostingView<DropView>?
-    private var dropSize = NSSize.zero
     private var dropText = ""
     private var dropService: AIService?
     private var dropUsed: Double?
     private var dropQueue: [(text: String, service: AIService?, used: Double?, sound: SoundKind?)] = []
+    // When the bubble has finished dropping and its seconds begin to run.
     private var dropStart: TimeInterval = 0
-    private var dropRetract: TimeInterval?
-    // How far out the three pieces were when it was sent back.
-    private var dropFrom: (CGFloat, CGFloat, CGFloat) = (1, 1, 1)
     private var dropFrames: Timer?
-    private var dropGrown: (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
+    private var nextDrop: DispatchWorkItem?
+
+    // The bar as popups leave it: where it stands, and what its corners take off each end of its lower edge.
+    var liquidBar: (NSRect, CGFloat) { (compactRest, (compactRoot?.flare ?? 0) + 14) }
+
+    // A popup of this size under the right end of the bar, kept on the screen.
+    private func popupFrame(_ size: NSSize) -> NSRect {
+        let right = compactRest.maxX - (compactRoot?.flare ?? 0)
+        let x = max(screen.frame.minX + 6, min(right - size.width, screen.frame.maxX - size.width - 6))
+        return NSRect(x: x.rounded(), y: compactRest.minY - LiquidDrop.gap - size.height, width: size.width, height: size.height)
+    }
+
+    private func open(_ window: NSPanel, with liquid: LiquidDrop, radius: CGFloat, ink: Color, done: @escaping () -> Void = {}) {
+        let (bar, inset) = liquidBar
+        liquid.open(window, bar: bar, inset: inset, radius: radius, ink: ink, done: done)
+    }
+
+    private func close(_ window: NSPanel, with liquid: LiquidDrop, radius: CGFloat, ink: Color) {
+        let (bar, inset) = liquidBar
+        liquid.close(window, bar: bar, inset: inset, radius: radius, ink: ink)
+    }
+
+    private var bubbleInk: Color { barColor.color(opacity: max(barOpacity, 0.92)) }
 
     func showDrop(_ text: String, service: AIService? = nil, used: Double? = nil, sound: SoundKind? = nil) {
         guard !tucked else { return }
         guard NSApp.modalWindow == nil, !isExpanded else { return }
         // One at a time: the next waits for the one on show to go back.
-        if dropFrames != nil { dropQueue.append((text, service, used, sound)); return }
+        if dropFrames != nil || nextDrop != nil { dropQueue.append((text, service, used, sound)); return }
         dropText = text
         dropService = service
         dropUsed = used
-        dropStart = ProcessInfo.processInfo.systemUptime
-        dropRetract = nil
-        dropGrown = (0, 0, 0)
+        dropStart = ProcessInfo.processInfo.systemUptime + (LiquidDrop.still ? 0 : LiquidDrop.openTime)
         if !(drop.contentView is DropContainer) {
             let container = DropContainer()
             container.clicked = { [weak self] in self?.retractDrop() }
             drop.contentView = container
         }
-        let host = DisplayHostingView(rootView: dropView(left: Self.dropStay))
+        let view = dropView(left: Self.dropStay)
+        let host = DisplayHostingView(rootView: view)
         dropHost?.removeFromSuperview()
         drop.contentView?.addSubview(host)
         dropHost = host
-        dropSize = NSSize(width: ceil(DropView.bubbleLeft + dropView(left: Self.dropStay).bubbleWidth), height: DropView.height)
-        host.frame = NSRect(origin: .zero, size: dropSize)
-        (drop.contentView as? DropContainer)?.bubble = NSRect(x: DropView.bubbleLeft, y: 0, width: dropSize.width - DropView.bubbleLeft, height: DropView.bubbleHeight + 4)
-        // Under the end of the bar, kept on the screen.
-        let x = min(compactRest.maxX - 46, screen.frame.maxX - dropSize.width - 6)
-        drop.setFrame(NSRect(x: x.rounded(), y: compactRest.minY - dropSize.height + DropView.lift, width: dropSize.width, height: dropSize.height), display: false)
+        let size = NSSize(width: ceil(view.bubbleWidth), height: DropView.bubbleHeight)
+        host.frame = NSRect(origin: .zero, size: size)
+        (drop.contentView as? DropContainer)?.bubble = NSRect(origin: .zero, size: size)
+        drop.setFrame(popupFrame(size), display: false)
+        drop.alphaValue = 0
         drop.rejoinAllDesktops()
         drop.orderFrontRegardless()
+        open(drop, with: dropLiquid, radius: DropView.bubbleHeight / 2, ink: view.fill)
         if let sound { Sounds.play(sound) }
-        if dropFrames == nil { dropFrames = repeatingTimer(1.0 / 60) { $0.dropFrame() } }
-        dropFrame()
+        dropFrames = repeatingTimer(1.0 / 30) { $0.dropFrame() }
     }
 
     private func dropView(left: Double) -> DropView {
-        var view = DropView(text: dropText, service: dropService, used: dropUsed, secondsLeft: left, total: Self.dropStay, grown: dropGrown, barColor: barColor, textColor: TextColor.current)
+        var view = DropView(text: dropText, service: dropService, used: dropUsed, secondsLeft: left, total: Self.dropStay, barColor: barColor, textColor: TextColor.current)
         view.opacity = barOpacity
         return view
     }
 
     // The panel opening shows the same figures: the drop goes back at once.
     private func retractDrop() {
-        guard dropFrames != nil, dropRetract == nil else { return }
-        dropRetract = ProcessInfo.processInfo.systemUptime
-        dropFrom = dropGrown
+        guard dropFrames != nil else { return }
+        endDrop()
     }
 
     private func dropFrame() {
-        let now = ProcessInfo.processInfo.systemUptime
-        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let backAt = dropRetract ?? dropStart + Self.dropIn + Self.dropStay
-        // Out: the circles first, the bubble springs a little past its size. Back: the bubble, then the circles.
-        func ease(_ t: Double) -> CGFloat { let c = max(0, min(1, t)); return CGFloat(1 - pow(1 - c, 3)) }
-        func spring(_ t: Double) -> CGFloat { let c = max(0, min(1, t)); let k = 1.9; return CGFloat(1 + (k + 1) * pow(c - 1, 3) + k * pow(c - 1, 2)) }
-        var left = min(Self.dropStay, max(0, dropStart + Self.dropIn + Self.dropStay - now))
-        if now < backAt {
-            let t = now - dropStart
-            dropGrown = still ? (1, 1, 1) : (ease(t / 0.38), ease((t - 0.14) / 0.42), spring((t - 0.34) / 0.6))
-        } else {
-            let r = (now - backAt) / Self.dropOut
-            if r >= 1 || still { return endDrop() }
-            dropGrown = (min(dropFrom.0, 1 - ease((r - 0.55) / 0.45)), min(dropFrom.1, 1 - ease((r - 0.3) / 0.4)), min(dropFrom.2, 1 - ease(r / 0.55)))
-            left = min(Self.dropStay, max(0, dropStart + Self.dropIn + Self.dropStay - (dropRetract ?? now)))
-        }
-        dropHost?.rootView = dropView(left: left)
+        let left = dropStart + Self.dropStay - ProcessInfo.processInfo.systemUptime
+        if left <= 0 { return endDrop() }
+        dropHost?.rootView = dropView(left: min(Self.dropStay, left))
     }
 
     // An unticked service takes its bubbles with it, the one on show and those waiting.
@@ -409,21 +413,32 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     private func endDrop(clearing: Bool = false) {
         dropFrames?.invalidate()
         dropFrames = nil
-        drop.orderOut(nil)
-        if clearing { dropQueue.removeAll(); return }
-        if !dropQueue.isEmpty {
-            let next = dropQueue.removeFirst()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.showDrop(next.text, service: next.service, used: next.used, sound: next.sound) }
+        if clearing {
+            dropQueue.removeAll()
+            nextDrop?.cancel()
+            nextDrop = nil
+            dropLiquid.cancel()
+            drop.orderOut(nil)
+            return
+        }
+        close(drop, with: dropLiquid, radius: DropView.bubbleHeight / 2, ink: dropView(left: 0).fill)
+        if !dropQueue.isEmpty && nextDrop == nil {
+            // Taken from the queue only when its turn comes: until then it can be dropped from it.
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.nextDrop = nil
+                guard !self.dropQueue.isEmpty else { return }
+                let next = self.dropQueue.removeFirst()
+                self.showDrop(next.text, service: next.service, used: next.used, sound: next.sound)
+            }
+            nextDrop = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + LiquidDrop.closeTime + 0.3, execute: work)
         }
     }
 
-    // The ping and trace bubble: the same two circles and bubble as the drop, but it stays until it is closed.
+    // The ping and trace bubble: it drops like the others, but stays until it is closed.
     private let growth = BubbleGrowth()
-    private var probeFrames: Timer?
-    private var probeStart: TimeInterval = 0
-    private var probeRetract: TimeInterval?
-    private var probeFrom: (CGFloat, CGFloat, CGFloat) = (1, 1, 1)
-    var probeIsOpen: Bool { probe.isVisible && probeRetract == nil }
+    var probeIsOpen: Bool { probe.isVisible }
 
     // The panel gives way to the bubble, so that the two do not lie over each other.
     func foldPanel() {
@@ -439,20 +454,15 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         if probeIsOpen { probe.rejoinAllDesktops(); probe.makeKeyAndOrderFront(nil); return }
         closeTimer()
         retractDrop()
-        probeRetract = nil
-        probeStart = ProcessInfo.processInfo.systemUptime
-        growth.all = (0, 0, 0)
-        if !(probe.contentView is FirstMouseHostingView<ProbeView>) {
-            probe.contentView = FirstMouseHostingView(rootView: ProbeView(growth: growth, barColor: barColor, textColor: TextColor.current, opacity: barOpacity, close: { [weak self] in self?.closeProbe() }))
-        } else {
-            (probe.contentView as? FirstMouseHostingView<ProbeView>)?.rootView = ProbeView(growth: growth, barColor: barColor, textColor: TextColor.current, opacity: barOpacity, close: { [weak self] in self?.closeProbe() })
-        }
+        let view = ProbeView(growth: growth, barColor: barColor, textColor: TextColor.current, opacity: barOpacity, close: { [weak self] in self?.closeProbe() })
+        if let host = probe.contentView as? FirstMouseHostingView<ProbeView> { host.rootView = view }
+        else { probe.contentView = FirstMouseHostingView(rootView: view) }
         growth.height = ProbeView.bubbleHeight(rows: NetProbe.shared.rows.count, limit: probeLimit)
-        let size = NSSize(width: ProbeView.width, height: ProbeView.windowHeight(bubble: growth.height))
-        let x = min(compactRest.maxX - 46, screen.frame.maxX - size.width - 6)
-        probe.setFrame(NSRect(x: x.rounded(), y: compactRest.minY - size.height + DropView.lift, width: size.width, height: size.height), display: false)
+        probe.setFrame(popupFrame(NSSize(width: ProbeView.width, height: growth.height)), display: false)
+        probe.alphaValue = 0
         probe.rejoinAllDesktops()
         probe.makeKeyAndOrderFront(nil)
+        open(probe, with: probeLiquid, radius: 30, ink: bubbleInk)
         probeSub = NetProbe.shared.$rows.sink { [weak self] rows in self?.fitProbe(rows.count) }
         // A panel that does not activate the app may still not get the keys; then the app steps forward.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
@@ -461,8 +471,6 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
             self.probe.rejoinAllDesktops()
             self.probe.makeKeyAndOrderFront(nil)
         }
-        if probeFrames == nil { probeFrames = repeatingTimer(1.0 / 60) { $0.probeFrame() } }
-        probeFrame()
     }
 
     // The bubble grows down with the answer, but never past half the height of the screen.
@@ -470,12 +478,16 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     private var probeSub: AnyCancellable?
 
     private func fitProbe(_ rows: Int) {
-        guard probe.isVisible, probeRetract == nil else { return }
+        guard probe.isVisible else { return }
+        // Still dropping, as a picture of one size: grow once it has arrived.
+        guard probe.alphaValue > 0 else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.fitProbe(NetProbe.shared.rows.count) }
+            return
+        }
         let target = ProbeView.bubbleHeight(rows: rows, limit: probeLimit)
         let old = growth.height
         guard target != old else { return }
-        func resize(_ bubble: CGFloat) {
-            let height = ProbeView.windowHeight(bubble: bubble)
+        func resize(_ height: CGFloat) {
             var frame = probe.frame
             frame.origin.y = frame.maxY - height
             frame.size.height = height
@@ -492,41 +504,12 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     }
 
     func closeProbe(at once: Bool = false) {
+        if once { probeLiquid.cancel() }
         guard probe.isVisible else { return }
         NetProbe.shared.stop()
-        if once || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return endProbe() }
-        guard probeRetract == nil else { return }
-        probeRetract = ProcessInfo.processInfo.systemUptime
-        probeFrom = growth.all
-        if probeFrames == nil { probeFrames = repeatingTimer(1.0 / 60) { $0.probeFrame() } }
-    }
-
-    private func probeFrame() {
-        let now = ProcessInfo.processInfo.systemUptime
-        func ease(_ t: Double) -> CGFloat { let c = max(0, min(1, t)); return CGFloat(1 - pow(1 - c, 3)) }
-        func spring(_ t: Double) -> CGFloat { let c = max(0, min(1, t)); let k = 1.9; return CGFloat(1 + (k + 1) * pow(c - 1, 3) + k * pow(c - 1, 2)) }
-        if let back = probeRetract {
-            let r = (now - back) / Self.dropOut
-            if r >= 1 { return endProbe() }
-            growth.all = (min(probeFrom.0, 1 - ease((r - 0.55) / 0.45)), min(probeFrom.1, 1 - ease((r - 0.3) / 0.4)), min(probeFrom.2, 1 - ease(r / 0.55)))
-        } else {
-            let t = now - probeStart
-            if t >= Self.dropIn || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                growth.all = (1, 1, 1)
-                probeFrames?.invalidate()
-                probeFrames = nil
-            } else {
-                growth.all = (ease(t / 0.38), ease((t - 0.14) / 0.42), spring((t - 0.34) / 0.6))
-            }
-        }
-    }
-
-    private func endProbe() {
         probeSub = nil
-        probeFrames?.invalidate()
-        probeFrames = nil
-        probeRetract = nil
-        probe.orderOut(nil)
+        if once { probe.orderOut(nil) }
+        else { close(probe, with: probeLiquid, radius: 30, ink: bubbleInk) }
     }
 
     // For the tour of the bar's abilities: the panel opened or closed, and everything of the tour put away.
@@ -538,25 +521,21 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         endDrop(clearing: true)
     }
 
-    // The bubble that asks for the minutes: it hangs from the right end of the bar, like the ping and trace bubble.
-    private let timerGrowth = BubbleGrowth()
-    private var timerFrames: Timer?
-    private var timerStart: TimeInterval = 0
-    private var timerRetract: TimeInterval?
-    private var timerFrom: (CGFloat, CGFloat, CGFloat) = (1, 1, 1)
-    var timerIsOpen: Bool { timerPanel.isVisible && timerRetract == nil }
+    // The bubble that asks for the minutes: it drops from the right end of the bar, like the ping and trace bubble.
+    var timerIsOpen: Bool { timerPanel.isVisible }
 
-    // Where the running timer's bubble hangs: beside the right end of the bar, its circles leading from it; beside
-    // the left end when the first place is taken; or in the bottom right corner, the bubble 6 points from both edges.
+    // Where the running timer's bubble hangs: under the right end of the bar; under the left end when the first place
+    // is taken; or in the bottom right corner, the bubble 6 points from both edges.
     func chipSpot(_ side: ChipSide) -> NSRect {
         let size = TimerChip.size
+        let flare = compactRoot?.flare ?? 0
         switch side {
         case .right:
-            return NSRect(x: min(compactRest.maxX - 46, screen.frame.maxX - size.width - 6).rounded(),
-                          y: (compactRest.minY - size.height + DropView.lift).rounded(), width: size.width, height: size.height)
+            return NSRect(x: min(compactRest.maxX - flare - TimerChipView.capsuleWidth - TimerChipView.capsuleX, screen.frame.maxX - size.width).rounded(),
+                          y: (compactRest.minY - size.height).rounded(), width: size.width, height: size.height)
         case .left:
-            return NSRect(x: max(compactRest.minX + 46 - size.width, screen.frame.minX + 6).rounded(),
-                          y: (compactRest.minY - size.height + DropView.lift).rounded(), width: size.width, height: size.height)
+            return NSRect(x: max(compactRest.minX + flare - TimerChipView.capsuleX, screen.frame.minX).rounded(),
+                          y: (compactRest.minY - size.height).rounded(), width: size.width, height: size.height)
         case .corner:
             let area = screen.visibleFrame
             return NSRect(x: (area.maxX - 6 - TimerChipView.capsuleX - TimerChipView.capsuleWidth).rounded(),
@@ -564,75 +543,31 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         }
     }
 
-    private func placeTimer() {
-        let height = ProbeView.windowHeight(bubble: TimerBubbleView.bubbleHeight)
-        let x = min(compactRest.maxX - 46, screen.frame.maxX - TimerBubbleView.width - 6)
-        timerPanel.setFrame(NSRect(x: x.rounded(), y: compactRest.minY - height + DropView.lift, width: TimerBubbleView.width, height: height), display: true)
-    }
-
     func showTimer() {
         guard !tucked else { return }
         if timerIsOpen { timerPanel.rejoinAllDesktops(); timerPanel.makeKeyAndOrderFront(nil); return }
         retractDrop()
         closeProbe()
-        timerRetract = nil
-        timerStart = ProcessInfo.processInfo.systemUptime
-        timerGrowth.all = (0, 0, 0)
-        let view = TimerBubbleView(growth: timerGrowth, barColor: barColor, textColor: TextColor.current, opacity: barOpacity,
+        let view = TimerBubbleView(barColor: barColor, textColor: TextColor.current, opacity: barOpacity,
                                    close: { [weak self] in self?.closeTimer() })
         if let host = timerPanel.contentView as? FirstMouseHostingView<TimerBubbleView> { host.rootView = view }
         else { timerPanel.contentView = FirstMouseHostingView(rootView: view) }
-        placeTimer()
+        timerPanel.setFrame(popupFrame(NSSize(width: TimerBubbleView.width, height: TimerBubbleView.bubbleHeight)), display: false)
+        timerPanel.alphaValue = 0
         timerPanel.rejoinAllDesktops()
         timerPanel.makeKeyAndOrderFront(nil)
+        open(timerPanel, with: timerLiquid, radius: 30, ink: bubbleInk)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let self, self.timerIsOpen, !self.timerPanel.isKeyWindow else { return }
             NSApp.activate(ignoringOtherApps: true)
             self.timerPanel.rejoinAllDesktops()
             self.timerPanel.makeKeyAndOrderFront(nil)
         }
-        runTimerFrames()
     }
 
     func closeTimer(at once: Bool = false) {
-        guard timerPanel.isVisible else { return }
-        if once || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return endTimer() }
-        guard timerRetract == nil else { return }
-        timerRetract = ProcessInfo.processInfo.systemUptime
-        timerFrom = timerGrowth.all
-        runTimerFrames()
-    }
-
-    private func runTimerFrames() {
-        if timerFrames == nil { timerFrames = repeatingTimer(1.0 / 60) { $0.timerFrame() } }
-        timerFrame()
-    }
-
-    private func timerFrame() {
-        let now = ProcessInfo.processInfo.systemUptime
-        func ease(_ t: Double) -> CGFloat { let c = max(0, min(1, t)); return CGFloat(1 - pow(1 - c, 3)) }
-        func spring(_ t: Double) -> CGFloat { let c = max(0, min(1, t)); let k = 1.9; return CGFloat(1 + (k + 1) * pow(c - 1, 3) + k * pow(c - 1, 2)) }
-        if let back = timerRetract {
-            let r = (now - back) / Self.dropOut
-            if r >= 1 { return endTimer() }
-            timerGrowth.all = (min(timerFrom.0, 1 - ease((r - 0.55) / 0.45)), min(timerFrom.1, 1 - ease((r - 0.3) / 0.4)), min(timerFrom.2, 1 - ease(r / 0.55)))
-        } else {
-            let t = now - timerStart
-            if t >= Self.dropIn || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                timerGrowth.all = (1, 1, 1)
-                timerFrames?.invalidate()
-                timerFrames = nil
-            } else {
-                timerGrowth.all = (ease(t / 0.38), ease((t - 0.14) / 0.42), spring((t - 0.34) / 0.6))
-            }
-        }
-    }
-
-    private func endTimer() {
-        timerFrames?.invalidate()
-        timerFrames = nil
-        timerRetract = nil
-        timerPanel.orderOut(nil)
+        if once { timerLiquid.cancel(); timerPanel.orderOut(nil) }
+        else { close(timerPanel, with: timerLiquid, radius: 30, ink: bubbleInk) }
     }
 
     // A change of arrangement is travelled, not jumped: unhurried, easing out of rest and into it.
@@ -673,7 +608,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     }
 
     private func updateCompact() {
-        var root = CompactView(sample: monitor.sample, notchWidth: notchWidth, height: headerHeight, style: BarStyle.current, attached: isExpanded,
+        var root = CompactView(sample: monitor.sample, notchWidth: notchWidth, height: headerHeight, style: BarStyle.current, attached: false,
                                barColor: barColor, textColor: TextColor.current, showOffender: false,
                                alerts: !Alerts.muted, showPower: PowerReading.isShown)
         root.barOpacity = barOpacity
@@ -721,12 +656,6 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
                                               icons: IconSpace.shared.reach.map { screen.frame.maxX - $0 })
         }
         if uncovering { root.secondsBack = max(0, uncoverUntil - ProcessInfo.processInfo.systemUptime) }
-        // The panel hangs centred under the bar. Where the screen edge would push it aside, the bar is even while it is open.
-        if isExpanded && (root.fitted || root.split != nil) && notchWidth > 0 {
-            let width = ExpandedView.width(neck: root.leftEar + notchWidth + root.rightEar, wide: wideFits && PanelLayout.current == .wide)
-            let middle = headerCenter + (root.rightEar - root.leftEar) / 2
-            if middle - width / 2 < screen.frame.minX || middle + width / 2 > screen.frame.maxX { root.fitted = false;root.split = nil;root.uncoverSign = false }
-        }
         glide(&root)
         let host: DisplayHostingView<CompactView>
         if let existing = compactHost {
@@ -745,14 +674,8 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         // Ears differ in width, so anchor by the left one to keep the gap on the real notch.
         let x = notchWidth > 0 ? headerCenter - notchWidth / 2 - root.leftEar - root.flare : screen.frame.minX + pillLeft(size.width)
         compactRest = NSRect(x: x.rounded(), y: screen.frame.maxY - size.height, width: size.width, height: size.height)
-        var joined = root
-        if isExpanded {
-            joined.joinLift = ExpandedView.lift(neck: neck(flare: root.flare), wide: wideFits && PanelLayout.current == .wide)
-        }
-        compactRoot = joined
+        compactRoot = root
         header.sideInset = root.flare
-        // Same size, different outline: the host has to take the new view even when no swell changes.
-        host.rootView = joined
         placeCompact()
     }
 
@@ -808,8 +731,8 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
             pinned = false
             foldPanel()
             endDrop(clearing: true)
+            panelLiquid.cancel()
             closeProbe(at: true)
-            if probe.isVisible { endProbe() }
             closeTimer(at: true)
             endBurst()
         } else {
@@ -861,16 +784,13 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         view.cut(to: shape, size: size)
     }
 
-    // The window keeps the panel's outline while the content scrolls or slides inside it: nothing but the
-    // shoulders may enter the strip beside the bar.
+    // The window keeps the panel's rounded corners while the content scrolls inside it.
     private func clip(_ view: NSView, to shape: PanelShape, size: NSSize) {
         view.wantsLayer = true
         let mask = outlineMask ?? CAShapeLayer()
-        // The shape counts from the top; this view's layer counts from the bottom.
-        var flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: size.height)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        mask.path = shape.path(in: CGRect(origin: .zero, size: size)).cgPath.copy(using: &flip)
+        mask.path = shape.path(in: CGRect(origin: .zero, size: size)).cgPath
         view.layer?.mask = mask
         CATransaction.commit()
         outlineMask = mask
@@ -943,16 +863,15 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     private var mouseIsInside: Bool {
         let point = NSEvent.mouseLocation
         return compact.frame.insetBy(dx: (compactRoot?.flare ?? 0) - 1, dy: -1).contains(point)
-            || (isExpanded && expanded.frame.insetBy(dx: -1, dy: -1).contains(point) && !isBesideNeck(point))
+            // The panel and the little way between it and the bar.
+            || (isExpanded && NSRect(x: expanded.frame.minX, y: expanded.frame.minY, width: expanded.frame.width, height: expanded.frame.height + LiquidDrop.gap)
+                .insetBy(dx: -1, dy: -1).contains(point))
     }
 
-    // A panel wider than the bar has empty strips on both sides of the bar's lower edge.
-    private func isBesideNeck(_ point: NSPoint) -> Bool {
-        let flare = compactRoot?.flare ?? 0
-        let left = compactRest.minX + flare, right = compactRest.maxX - flare
-        let lift = expandedHost?.rootView.lift ?? 0
-        return expanded.frame.width > right - left + 1 && point.y > expanded.frame.maxY - lift
-            && (point.x < left - lift || point.x > right + lift)
+    private var mouseIsInGap: Bool {
+        let point = NSEvent.mouseLocation
+        return isExpanded && !compact.frame.contains(point) && !expanded.frame.contains(point)
+            && point.y > expanded.frame.maxY - 1 && point.y < compactRest.minY + 1
     }
 
     private static let edgeMargin: CGFloat = 8
@@ -981,22 +900,12 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         holdWork = nil
     }
 
-    // The width of the bar the panel's shoulders embrace. None where a bar without a notch stands so near the screen
-    // edge that the panel cannot centre under it: it then hangs from the bar with a straight top.
-    private func neck(flare: CGFloat) -> CGFloat? {
-        let width = compactRest.width - 2 * flare
-        let half = ExpandedView.width(neck: width, wide: wideFits && PanelLayout.current == .wide) / 2
-        return compactRest.midX - half < screen.frame.minX - 1 || compactRest.midX + half > screen.frame.maxX + 1 ? nil : width
-    }
-
     private func updateExpanded() {
         guard let content = expanded.contentView else { return }
-        let flare = compactRoot?.flare ?? 0
-        let neck = neck(flare: flare)
         var sample = monitor.sample
         if let held { sample.processes = held.processes; sample.processesAt = held.processesAt; sample.topGPU = held.topGPU; sample.gpuState = held.gpuState }
         shown = sample
-        var root = ExpandedView(sample: sample, history: monitor.history, neck: neck,
+        var root = ExpandedView(sample: sample, history: monitor.history,
                                 barColor: barColor, textColor: TextColor.current, alerts: !Alerts.muted, pinned: pinned,
                                 wide: wideFits && PanelLayout.current == .wide, wideFits: wideFits,
                                 togglePin: { [weak self] in self?.togglePin() },
@@ -1032,20 +941,24 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         let fitting = host.fittingSize
         let size = NSSize(width: ceil(fitting.width), height: ceil(fitting.height))
         if host.frame.size != size { host.setFrameSize(size) }
-        let height = min(size.height, floor(screen.frame.height - headerHeight - 12))
+        let height = min(size.height, floor(screen.frame.height - headerHeight - LiquidDrop.gap - 12))
         let scrollFrame = NSRect(x: 0, y: 0, width: size.width, height: height)
         if expandedScroll?.frame != scrollFrame { expandedScroll?.frame = scrollFrame }
         if let scroll = expandedScroll { scroll.verticalScrollElasticity = .none }
         glaze(&expandedGlass, in: content, shape: root.outline, size: scrollFrame.size, on: root.barColor.blurs(opacity: barOpacity), light: root.barColor.isLight, density: root.barColor.density(opacity: barOpacity))
         clip(content, to: root.outline, size: scrollFrame.size)
-        // Centred under the bar's body, its top edge level with the bar's lower one, so the two read as one shape.
+        // Centred under the bar, a little way off it.
         let x = max(screen.frame.minX, min(compactRest.midX - size.width / 2, screen.frame.maxX - size.width))
-        place(expanded, NSRect(x: x.rounded(), y: compactRest.minY - height + root.lift, width: size.width, height: height))
-        if let bar = compactRoot {
-            shadow.cast([(bar.outline.path(in: CGRect(origin: .zero, size: compactRest.size)).cgPath, compactRest),
-                         (root.outline.path(in: CGRect(origin: .zero, size: scrollFrame.size)).cgPath, expanded.frame)], below: compactRest.minY)
-        }
+        place(expanded, NSRect(x: x.rounded(), y: compactRest.minY - LiquidDrop.gap - height, width: size.width, height: height))
+        // While it drops the shadow waits for it.
+        if expanded.alphaValue > 0 { castShadow() }
     }
+
+    private func castShadow() {
+        shadow.cast([(PanelShape().path(in: CGRect(origin: .zero, size: expanded.frame.size)).cgPath, expanded.frame)], below: compactRest.minY)
+    }
+
+    private var panelInk: Color { barColor.color(opacity: barOpacity) }
 
     func enter(again: Bool = false) {
         guard NSApp.modalWindow == nil, !tucked else { return }
@@ -1069,7 +982,9 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         hoverWork?.cancel()
         leaveWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.pinned, self.holdWork == nil, !self.mouseIsInside else { return }
+            guard let self, !self.pinned, self.holdWork == nil else { return }
+            // In the gap no window will report the cursor going on its way, so it is looked at again.
+            if self.mouseIsInside { if self.mouseIsInGap { self.leave() }; return }
             self.setExpanded(false)
         }
         leaveWork = work
@@ -1153,41 +1068,20 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         updateCompact()
         if value {
             discardPanelContent()
+            // Unseen until the drop has brought it there.
+            expanded.alphaValue = 0
             updateExpanded()
-            // Glass starts invisible, so no frame of it shows before the fade.
-            expanded.alphaValue = barColor.blurs(opacity: barOpacity) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 1
             expanded.rejoinAllDesktops()
             expanded.orderFrontRegardless()
-            shadow.show(duration: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Self.unrollDuration)
-            unroll()
+            open(expanded, with: panelLiquid, radius: PanelShape.radius, ink: panelInk) { [weak self] in
+                guard let self, self.isExpanded else { return }
+                self.castShadow()
+                self.shadow.show(duration: LiquidDrop.still ? 0 : 0.2)
+            }
         } else {
             shadow.hide()
-            expanded.orderOut(nil)
+            close(expanded, with: panelLiquid, radius: PanelShape.radius, ink: panelInk)
         }
-    }
-
-    private static let unrollDuration: TimeInterval = 0.48
-    // A gentle start and a long soft landing.
-    private static let unrollCurve = CAMediaTimingFunction(controlPoints: 0.33, 0.6, 0.2, 1)
-
-    // The panel flows out from under the bar: its content slides down inside its own final outline.
-    private func unroll() {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let view = expanded.contentView else { return }
-        // The blur ignores layer masks and would stand there at full size, so glass fades in instead.
-        guard !barColor.blurs(opacity: barOpacity) else {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = Self.unrollDuration * 0.7
-                expanded.animator().alphaValue = 1
-            }
-            return
-        }
-        view.layoutSubtreeIfNeeded()
-        let slide = CABasicAnimation(keyPath: "sublayerTransform.translation.y")
-        slide.fromValue = view.bounds.height
-        slide.toValue = 0
-        slide.duration = Self.unrollDuration
-        slide.timingFunction = Self.unrollCurve
-        view.layer?.add(slide, forKey: "unroll")
     }
 
     func close() {
@@ -1201,8 +1095,8 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
         returning = false
         endDrop(clearing: true)
         closeProbe(at: true)
-        if probe.isVisible { endProbe() }
         closeTimer(at: true)
+        panelLiquid.cancel()
         stopShake()
         releaseHold()
         hoverWork?.cancel()
@@ -1233,7 +1127,8 @@ extension NSScreen {
     lazy var demo = Demo(self)
     lazy var chip = TimerChip(
         spot: { [weak self] side in self?.chipWidget()?.chipSpot(side) },
-        occupied: { [weak self] in (self?.widgets ?? []).filter(\.isExpanded).map { $0.expanded.frame } })
+        occupied: { [weak self] in (self?.widgets ?? []).filter(\.isExpanded).map { $0.expanded.frame } },
+        bar: { [weak self] in self?.chipWidget()?.liquidBar })
     func chipWidget() -> ScreenWidget? { widgets.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? widgets.first }
     private var alertSub: AnyCancellable?
     private var lastAlert = 0
