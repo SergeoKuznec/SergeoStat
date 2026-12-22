@@ -661,6 +661,9 @@ struct ExpandedView: View {
     private var opacity: Double { barOpacity ?? barColor.defaultOpacity }
     var textColor = TextColor.white
     var alerts = true
+    // The glow round the text on see-through bars. Off while the panel is pictured for the drop: a picture is drawn by
+    // the processor, and a blur over the whole panel takes it a second or more.
+    var glow = true
     var showDevices = false
     var showBusiest = false
     var showAILimits = false
@@ -683,7 +686,7 @@ struct ExpandedView: View {
         VStack(alignment:.leading,spacing:13) {
             // No title row in the wide layout: its charts start right under the bar.
             if wide { wideContent } else { header;verticalContent }
-        }.shadow(color:barColor.hasHalo(opacity:opacity) ? barColor.halo:.clear,radius:barColor.hasHalo(opacity:opacity) ? 2:0).padding(.horizontal,20).padding(.bottom,wide ? 14:20).padding(.top,topPadding).frame(width:width).foregroundStyle(ink).background { barColor.color(opacity:opacity);if barColor.hasRim { GlassFinish(outline:AnyShape(outline),rim:AnyShape(outline)) } }.clipShape(outline).environment(\.colorScheme,barColor.isLight ? .light:.dark)
+        }.shadow(color:glow && barColor.hasHalo(opacity:opacity) ? barColor.halo:.clear,radius:glow && barColor.hasHalo(opacity:opacity) ? 2:0).padding(.horizontal,20).padding(.bottom,wide ? 14:20).padding(.top,topPadding).frame(width:width).foregroundStyle(ink).background { barColor.color(opacity:opacity);if barColor.hasRim { GlassFinish(outline:AnyShape(outline),rim:AnyShape(outline)) } }.clipShape(outline).environment(\.colorScheme,barColor.isLight ? .light:.dark)
     }
     private var ink:Color { barColor.ink(textColor) }
     var outline:PanelShape { PanelShape() }

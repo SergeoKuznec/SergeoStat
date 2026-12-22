@@ -104,6 +104,7 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
     private var outlineMask: CAShapeLayer?
     private let shadow = PanelShadow()
     private let panelLiquid = LiquidDrop()
+    private var closing = false
     private let dropLiquid = LiquidDrop()
     private let probeLiquid = LiquidDrop()
     private let timerLiquid = LiquidDrop()
@@ -912,6 +913,8 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
                                 // Deferred: switching replaces the view whose button is still handling the click.
                                 toggleLayout: { [weak self] in DispatchQueue.main.async { self?.toggleLayout?() } })
         root.barOpacity = barOpacity
+        // Unseen means it is about to be pictured, as does a panel about to close.
+        root.glow = expanded.alphaValue > 0 && !closing
         root.showDevices = Extra.devices.isOn
         root.showBusiest = Extra.busiest.isOn
         root.showAILimits = Extra.aiLimits.isOn
@@ -1075,10 +1078,11 @@ final class FirstMouseHostingView<Content:View>: NSHostingView<Content> { overri
             expanded.orderFrontRegardless()
             open(expanded, with: panelLiquid, radius: PanelShape.radius, ink: panelInk) { [weak self] in
                 guard let self, self.isExpanded else { return }
-                self.castShadow()
+                self.updateExpanded()
                 self.shadow.show(duration: LiquidDrop.still ? 0 : 0.2)
             }
         } else {
+            if expanded.alphaValue > 0 && !LiquidDrop.still { closing = true; updateExpanded(); closing = false }
             shadow.hide()
             close(expanded, with: panelLiquid, radius: PanelShape.radius, ink: panelInk)
         }
