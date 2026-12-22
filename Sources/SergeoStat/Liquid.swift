@@ -61,6 +61,8 @@ struct LiquidView: View, Animatable {
     var body: some View {
         let p = min(max(progress, 0), 1)
         let body = shape.body(p)
+        // How far the drop has given way to the popup's picture.
+        let turned = LiquidShape.smooth(0.7, 0.96, p)
         ZStack(alignment: .topLeading) {
             // Blur, then cut at half opacity: shapes that are close flow into each other.
             Canvas { context, _ in
@@ -74,7 +76,7 @@ struct LiquidView: View, Animatable {
                     }
                 }
             }
-            .opacity(p < 0.02 ? 0 : 1 - LiquidShape.smooth(0.93, 1, p))
+            .opacity(p < 0.02 ? 0 : 1 - turned)
 
             Image(nsImage: picture)
                 .resizable()
@@ -84,8 +86,12 @@ struct LiquidView: View, Animatable {
                     RoundedRectangle(cornerRadius: shape.corner(p), style: .continuous).frame(width: body.width, height: body.height)
                         .offset(x: body.minX, y: body.minY)
                 }
-                .opacity(LiquidShape.smooth(0.68, 0.96, p))
+                .opacity(turned)
+                // Added to what is left of the drop, not laid over it: with a see-through bar the two together would
+                // be darker than either, and the popup would seem to flicker.
+                .blendMode(.plusLighter)
         }
+        .compositingGroup()
         .frame(width: shape.window.width, height: shape.window.height, alignment: .topLeading)
         .clipped()
     }
@@ -114,6 +120,8 @@ private struct LiquidStage: View {
     private var stage: NSPanel?
     private var state = LiquidState()
     private var shape: LiquidShape?
+    // The frosted glass under the drop, for a popup that has it.
+    private var glass: GlassView?
     private var target: NSWindow?
     // A later opening or closing overtakes what an earlier one had still to do.
     private var turn = 0
@@ -157,24 +165,23 @@ private struct LiquidStage: View {
             let picture = Self.picture(of: window, card: card)
             // Still on its way back: turned round where it is.
             let reverses = self.stage != nil && self.shape == wanted.shape
-            if !reverses { self.raise(wanted.shape, frame: wanted.frame, ink: ink, progress: 0, level: window.level) }
+            if !reverses { self.raise(wanted.shape, frame: wanted.frame, ink: ink, progress: 0, window: window) }
             self.state.picture = picture
             self.stage?.rejoinAllDesktops()
             self.stage?.orderFrontRegardless()
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.turn == now else { return }
                 withAnimation(.timingCurve(0.35, 0.1, 0.25, 1, duration: Self.openTime)) { self.state.progress = 1 }
+                // The blur has one size, so it comes once the drop has nearly taken it.
+                self.fadeGlass(to: 1, after: Self.openTime * 0.55, over: Self.openTime * 0.4)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.openTime + 0.03) { [weak self] in
                 guard let self, self.turn == now else { return }
+                // In one go: with both on screen a see-through popup would darken for a moment.
                 window.alphaValue = 1
                 window.ignoresMouseEvents = false
                 done()
-                // The popup is drawn before the picture of it goes.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-                    guard let self, self.turn == now else { return }
-                    self.remove()
-                }
+                self.remove()
             }
         }
     }
@@ -192,7 +199,8 @@ private struct LiquidStage: View {
             let card = card ?? window.frame
             let wanted = Self.shape(card: card, bar: bar, inset: inset, radius: radius)
             let picture = Self.picture(of: window, card: card)
-            raise(wanted.shape, frame: wanted.frame, ink: ink, progress: 1, level: window.level)
+            raise(wanted.shape, frame: wanted.frame, ink: ink, progress: 1, window: window)
+            glass?.alphaValue = 1
             state.picture = picture
             stage?.rejoinAllDesktops()
             stage?.orderFrontRegardless()
@@ -200,6 +208,7 @@ private struct LiquidStage: View {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.turn == now else { return }
             withAnimation(.timingCurve(0.45, 0, 0.55, 1, duration: Self.closeTime)) { self.state.progress = 0 }
+            self.fadeGlass(to: 0, after: 0, over: Self.closeTime * 0.4)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.closeTime + 0.03) { [weak self] in
             guard let self, self.turn == now else { return }
@@ -215,7 +224,18 @@ private struct LiquidStage: View {
         remove()
     }
 
-    private func raise(_ shape: LiquidShape, frame: NSRect, ink: Color, progress: CGFloat, level: NSWindow.Level) {
+    private func fadeGlass(to alpha: CGFloat, after delay: Double, over time: Double) {
+        guard let glass else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak glass] in
+            guard let glass, self?.glass === glass else { return }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = time
+                glass.animator().alphaValue = alpha
+            }
+        }
+    }
+
+    private func raise(_ shape: LiquidShape, frame: NSRect, ink: Color, progress: CGFloat, window: NSWindow) {
         remove()
         let panel = FloatingPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
@@ -225,13 +245,28 @@ private struct LiquidStage: View {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
-        panel.level = level
+        panel.level = window.level
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         state = LiquidState()
         state.progress = progress
         let host = NSHostingView(rootView: LiquidStage(state: state, shape: shape, ink: ink))
         host.sizingOptions = []
-        panel.contentView = host
+        let content = NSView(frame: NSRect(origin: .zero, size: frame.size))
+        // The same blur as under the popup, in the same place.
+        if let used = window.contentView?.subviews.compactMap({ $0 as? GlassView }).first {
+            let card = shape.card
+            let under = GlassView(frame: NSRect(x: card.minX, y: frame.height - card.maxY, width: card.width, height: card.height))
+            content.addSubview(under)
+            under.isLight = used.isLight
+            under.density = used.density
+            under.cut(to: RoundedRectangle(cornerRadius: shape.radius, style: .continuous), size: card.size)
+            under.frame.origin = CGPoint(x: card.minX, y: frame.height - card.maxY)
+            under.alphaValue = 0
+            glass = under
+        }
+        host.frame = content.bounds
+        content.addSubview(host)
+        panel.contentView = content
         panel.setFrame(frame, display: false)
         stage = panel
         self.shape = shape
@@ -242,6 +277,7 @@ private struct LiquidStage: View {
         stage?.close()
         stage = nil
         shape = nil
+        glass = nil
     }
 
     // What the window shows inside `card`. The frosted glass cannot be pictured and is left out.
