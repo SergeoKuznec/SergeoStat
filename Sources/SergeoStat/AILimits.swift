@@ -100,12 +100,13 @@ enum AIService: String, CaseIterable, Identifiable {
         case .agy: return "No figures yet. If this Mac isn't signed in to Antigravity's command line tool, run agy and sign in."
         }
     }
-    private var bundleIdentifier: String {
+    // Antigravity comes as two apps with the same sign; a Mac may have either.
+    private var bundleIdentifiers: [String] {
         switch self {
-        case .claude: return "com.anthropic.claudefordesktop"
-        case .codex: return "com.openai.codex"
-        case .kimi: return "com.moonshot.kimichat"
-        case .agy: return "com.google.antigravity"
+        case .claude: return ["com.anthropic.claudefordesktop"]
+        case .codex: return ["com.openai.codex"]
+        case .kimi: return ["com.moonshot.kimichat"]
+        case .agy: return ["com.google.antigravity", "com.google.antigravity-ide"]
         }
     }
 
@@ -114,14 +115,14 @@ enum AIService: String, CaseIterable, Identifiable {
     // The sign alone, cut out of the app's icon, to be painted in the colour of the text.
     @MainActor var mark: NSImage? {
         if let known = Self.marks[self] { return known }
-        let image = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)
-            .flatMap { cutOut(NSWorkspace.shared.icon(forFile: $0.path)) }
+        let image = bundleIdentifiers.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+            .compactMap { cutOut(NSWorkspace.shared.icon(forFile: $0.path)) }.first
         Self.marks[self] = image
         return image
     }
 
     // Claude's sign is white on orange, Codex's is dark on white, Kimi's white and blue on black,
-    // Antigravity's in many colours on white: each is told from its tile by brightness or colour.
+    // Antigravity's in many colours on white or, for the IDE, on dark: each is told from its tile by brightness or colour.
     // Nil when the icon no longer looks like that, and a letter stands in.
     @MainActor private func cutOut(_ icon: NSImage) -> NSImage? {
         let side = 128
@@ -150,8 +151,8 @@ enum AIService: String, CaseIterable, Identifiable {
                 case .claude: amount = (green - 0.6) / 0.3
                 case .codex: amount = (0.75 - green) / 0.35
                 case .kimi: amount = (green - 0.25) / 0.25
-                // Any colour has one of the three well below white.
-                case .agy: amount = alpha > 0 ? (0.9 - Double(min(at[0], at[1], at[2])) / 255 / alpha) / 0.2 : 0
+                // Its colours differ widely in their three parts; a white or a dark grey tile does not.
+                case .agy: amount = alpha > 0 ? (Double(max(at[0], at[1], at[2]) - min(at[0], at[1], at[2])) / 255 / alpha - 0.08) / 0.12 : 0
                 }
                 let value = inside ? UInt8(min(1, max(0, amount)) * 255) : 0
                 at[0] = 0; at[1] = 0; at[2] = 0; at[3] = value
@@ -576,6 +577,20 @@ enum AgyUsage {
 
     static let running = RunningTool()
 
+    // When agy last wrote to its log. Signing in is done in agy itself, which writes one; the question asked here
+    // writes none.
+    static var lastUsed: Date? {
+        let log = URL(fileURLWithPath: "\(NSHomeDirectory())/.gemini/antigravity-cli/cli.log").resolvingSymlinksInPath()
+        return (try? FileManager.default.attributesOfItem(atPath: log.path))?[.modificationDate] as? Date
+    }
+
+    // Every ten minutes. Without figures, also at the next minute tick after agy has been used: most likely someone signed in.
+    static func isDue(last: Date?, hasFigures: Bool, used: Date?, now: Date = Date()) -> Bool {
+        guard let last else { return true }
+        let age = now.timeIntervalSince(last)
+        return age >= 590 || (!hasFigures && used.map { $0 > last } == true)
+    }
+
     static func read() -> Usage? {
         guard let tool else { return nil }
         // Without a log file: otherwise every question would leave one behind.
@@ -698,7 +713,7 @@ enum AgyUsage {
         if askCodex { lastCodex = Date() }
         let askKimi = AIService.kimi.isShown && lastKimi.map { Date().timeIntervalSince($0) >= 590 } != false
         if askKimi { lastKimi = Date() }
-        let askAgy = AIService.agy.isShown && lastAgy.map { Date().timeIntervalSince($0) >= 590 } != false
+        let askAgy = AIService.agy.isShown && AgyUsage.isDue(last: lastAgy, hasFigures: usage[.agy] != nil, used: AgyUsage.lastUsed)
         if askAgy { lastAgy = Date() }
         queue.async { [weak self] in
             // The questions take a while: one unticked in the meantime is not asked any more.

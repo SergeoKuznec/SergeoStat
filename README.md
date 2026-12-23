@@ -92,7 +92,7 @@ For example, Claude Code 2.1.71 answers the limit question with `Unknown skill: 
 
 Without the `codex` command line tool, or when it cannot be asked (offline, signed out), Codex figures are as fresh as your last use of Codex on this Mac. Records it has compressed (after about a week) are read only with `zstd` installed (`brew install zstd`).
 
-After a fix, Claude shows within five minutes, Kimi and Agy within ten; restarting SergeoStat asks at once, and so does turning *AI limits* off and on again (after any reading already under way).
+After a fix, Claude shows within five minutes, Kimi and Agy within ten (Agy without figures within about a minute once you have used `agy`, for example to sign in); restarting SergeoStat asks at once, and so does turning *AI limits* off and on again (after any reading already under way).
 
 ## Requirements
 
