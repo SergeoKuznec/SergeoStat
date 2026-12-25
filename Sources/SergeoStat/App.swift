@@ -7,12 +7,14 @@ extension NSWindow {
     // Told again, before a window is shown, that it belongs to every desktop. A window that has been hidden for a
     // while can lose that on the window server's side, while AppKit still believes it has it: it then opens on one
     // desktop only, not on the full screen one in front. Setting the same value again does nothing, so it is
-    // taken off first.
+    // taken off first, and that is sent before it is put back.
     func rejoinAllDesktops() {
         // A window already to be seen here has nothing to rejoin, and one with the keyboard is left in peace.
         guard !(isVisible && isOnActiveSpace) else { return }
         let wanted = collectionBehavior
         collectionBehavior = []
+        // Sent now: left to the end of the turn, the two settings cancel out and the server is told nothing.
+        CATransaction.flush()
         collectionBehavior = wanted
     }
 }

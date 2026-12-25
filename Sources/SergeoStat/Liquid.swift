@@ -180,8 +180,8 @@ private struct LiquidStage: View {
                 // In one go: with both on screen a see-through popup would darken for a moment.
                 window.alphaValue = 1
                 window.ignoresMouseEvents = false
-                done()
                 self.remove()
+                done()
             }
         }
     }
